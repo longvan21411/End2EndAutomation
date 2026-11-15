@@ -8,6 +8,10 @@ A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-
 
 ```text
 EndtoEndAutomation/
+├── .githooks/
+│   └── pre-commit              # Accident prevention & quality enforcement hook
+├── .vscode/
+│   └── settings.json           # VS Code auto-format, whitespace trimming & venv
 ├── services/
 │   ├── newt_ai/
 │   │   ├── __init__.py
@@ -18,10 +22,11 @@ EndtoEndAutomation/
 │       ├── config.json         # FinQ analytics parameters & risk thresholds
 │       └── routes.py           # FinQ routes (status, config, analyze)
 ├── app.py                      # Main Flask application registering service blueprints
+├── pyproject.toml              # Ruff linter and code formatter settings
+├── .editorconfig               # Editor whitespace & formatting rules
 ├── test_app.py                 # Automated test suite
 ├── requirements.txt            # Python dependencies
-├── .env.example                # Environment variables template
-└── .vscode/settings.json       # Auto-activation config for VS Code
+└── .env.example                # Environment variables template
 ```
 
 ---
@@ -55,6 +60,27 @@ Developers can modify code or configuration files locally for each service:
          -H "Content-Type: application/json" \
          -d '{"asset": "EQUITY", "amount": 10000}'
     ```
+
+---
+
+## Code Quality & Local Accident Prevention
+
+### 1. Integrated Linters & Formatters
+- Uses **Ruff** for sub-millisecond linting and code formatting:
+  ```bash
+  .venv/bin/ruff check .
+  .venv/bin/ruff format .
+  ```
+
+### 2. Automatic Cleanup (Trailing Whitespace)
+- Configured in [`.editorconfig`](.editorconfig) (`trim_trailing_whitespace = true`) and [`.vscode/settings.json`](.vscode/settings.json) (`files.trimTrailingWhitespace: true`).
+
+### 3. Preventing Local Accidents
+- A Git pre-commit hook ([`.githooks/pre-commit`](.githooks/pre-commit)) automatically triggers before every commit:
+  - 🚫 **Blocks direct commits to `main`/`master`** (requires a feature branch).
+  - 🚫 **Blocks committing `.env` secrets or detected API tokens**.
+  - 🚫 **Rejects commits with trailing whitespace**.
+  - 🚫 **Runs Ruff and unit tests** before allowing the commit to proceed.
 
 ---
 

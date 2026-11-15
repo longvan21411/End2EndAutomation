@@ -1,32 +1,40 @@
 import json
 import os
+
 from flask import Blueprint, jsonify, request
 
 finq_bp = Blueprint("finq", __name__, url_prefix="/api/finq")
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
 
+
 def load_config():
     if os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
             return json.load(f)
     return {}
+
 
 def save_config(config_data):
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(config_data, f, indent=2)
 
+
 @finq_bp.route("/status", methods=["GET"])
 def status():
     config = load_config()
-    return jsonify({
-        "status": "online",
-        "service": config.get("service_name", "FinQ"),
-        "version": config.get("version", "unknown")
-    }), 200
+    return jsonify(
+        {
+            "status": "online",
+            "service": config.get("service_name", "FinQ"),
+            "version": config.get("version", "unknown"),
+        }
+    ), 200
+
 
 @finq_bp.route("/config", methods=["GET"])
 def get_config():
     return jsonify(load_config()), 200
+
 
 @finq_bp.route("/config", methods=["POST"])
 def update_config():
@@ -37,10 +45,8 @@ def update_config():
     config = load_config()
     config.update(data)
     save_config(config)
-    return jsonify({
-        "message": "FinQ configuration updated successfully",
-        "config": config
-    }), 200
+    return jsonify({"message": "FinQ configuration updated successfully", "config": config}), 200
+
 
 @finq_bp.route("/analyze", methods=["POST"])
 def analyze():
@@ -53,9 +59,9 @@ def analyze():
     config = load_config()
     supported = config.get("supported_assets", [])
     if asset.upper() not in supported:
-        return jsonify({
-            "error": f"Asset '{asset}' is not supported. Supported assets: {supported}"
-        }), 400
+        return jsonify(
+            {"error": f"Asset '{asset}' is not supported. Supported assets: {supported}"}
+        ), 400
 
     risk_threshold = config.get("risk_tolerance_threshold", 0.1)
     analysis = {
@@ -65,6 +71,6 @@ def analyze():
         "currency": config.get("default_currency", "USD"),
         "estimated_risk_score": 0.08,
         "risk_acceptable": 0.08 <= risk_threshold,
-        "recommendation": "PROCEED" if 0.08 <= risk_threshold else "REVIEW"
+        "recommendation": "PROCEED" if 0.08 <= risk_threshold else "REVIEW",
     }
     return jsonify(analysis), 200

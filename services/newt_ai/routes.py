@@ -1,32 +1,40 @@
 import json
 import os
+
 from flask import Blueprint, jsonify, request
 
 newt_ai_bp = Blueprint("newt_ai", __name__, url_prefix="/api/newt-ai")
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.json")
 
+
 def load_config():
     if os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
             return json.load(f)
     return {}
+
 
 def save_config(config_data):
     with open(CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(config_data, f, indent=2)
 
+
 @newt_ai_bp.route("/status", methods=["GET"])
 def status():
     config = load_config()
-    return jsonify({
-        "status": "online",
-        "service": config.get("service_name", "Newt AI"),
-        "version": config.get("version", "unknown")
-    }), 200
+    return jsonify(
+        {
+            "status": "online",
+            "service": config.get("service_name", "Newt AI"),
+            "version": config.get("version", "unknown"),
+        }
+    ), 200
+
 
 @newt_ai_bp.route("/config", methods=["GET"])
 def get_config():
     return jsonify(load_config()), 200
+
 
 @newt_ai_bp.route("/config", methods=["POST"])
 def update_config():
@@ -37,10 +45,8 @@ def update_config():
     config = load_config()
     config.update(data)
     save_config(config)
-    return jsonify({
-        "message": "Configuration updated successfully",
-        "config": config
-    }), 200
+    return jsonify({"message": "Configuration updated successfully", "config": config}), 200
+
 
 @newt_ai_bp.route("/infer", methods=["POST"])
 def infer():
@@ -55,6 +61,6 @@ def infer():
         "model_used": config.get("model", "default"),
         "temperature": config.get("temperature", 0.7),
         "prompt": prompt,
-        "response": f"[Newt AI Response for: '{prompt}']"
+        "response": f"[Newt AI Response for: '{prompt}']",
     }
     return jsonify(result), 200

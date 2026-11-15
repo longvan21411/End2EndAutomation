@@ -1,15 +1,18 @@
-import json
 import unittest
+
 from app import app, items
+
 
 class APITestCase(unittest.TestCase):
     def setUp(self):
         self.client = app.test_client()
         items.clear()
-        items.extend([
-            {"id": 1, "name": "Item 1", "description": "This is item 1"},
-            {"id": 2, "name": "Item 2", "description": "This is item 2"}
-        ])
+        items.extend(
+            [
+                {"id": 1, "name": "Item 1", "description": "This is item 1"},
+                {"id": 2, "name": "Item 2", "description": "This is item 2"},
+            ]
+        )
 
     def test_home(self):
         response = self.client.get("/")
@@ -52,7 +55,8 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(updated_data["temperature"], 0.3)
 
         # Revert back
-        self.client.post("/api/newt-ai/config", json={"temperature": orig_config.get("temperature", 0.7)})
+        default_temp = orig_config.get("temperature", 0.7)
+        self.client.post("/api/newt-ai/config", json={"temperature": default_temp})
 
     def test_newt_ai_infer(self):
         payload = {"prompt": "Analyze market sentiment"}
@@ -82,7 +86,8 @@ class APITestCase(unittest.TestCase):
         self.assertEqual(post_res.get_json()["config"]["risk_tolerance_threshold"], 0.20)
 
         # Revert back
-        self.client.post("/api/finq/config", json={"risk_tolerance_threshold": orig_config.get("risk_tolerance_threshold", 0.15)})
+        default_risk = orig_config.get("risk_tolerance_threshold", 0.15)
+        self.client.post("/api/finq/config", json={"risk_tolerance_threshold": default_risk})
 
     def test_finq_analyze(self):
         payload = {"asset": "EQUITY", "amount": 5000}
@@ -97,6 +102,7 @@ class APITestCase(unittest.TestCase):
         response = self.client.post("/api/finq/analyze", json=payload)
         self.assertEqual(response.status_code, 400)
         self.assertIn("error", response.get_json())
+
 
 if __name__ == "__main__":
     unittest.main()
