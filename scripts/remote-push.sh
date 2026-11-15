@@ -28,7 +28,7 @@ else
 fi
 
 # 3. Check for uncommitted working tree changes
-if ! git diff-index --quiet HEAD --; then
+if [ -n "$(git status --porcelain)" ]; then
     echo "⚠️  Working tree has uncommitted changes. Please commit or stash them before pushing."
     exit 1
 fi
