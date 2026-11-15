@@ -1,6 +1,6 @@
 # End2EndAutomation Platform
 
-A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development and end-to-end automation pipelines.
+A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, and end-to-end automation pipelines.
 
 ---
 
@@ -9,9 +9,11 @@ A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-
 ```text
 EndtoEndAutomation/
 ├── .githooks/
-│   └── pre-commit              # Accident prevention & quality enforcement hook
+│   └── pre-commit              # Accident prevention & Local Blocking pre-commit hook
 ├── .vscode/
 │   └── settings.json           # VS Code auto-format, whitespace trimming & venv
+├── scripts/
+│   └── install-gitleaks.sh     # Local installer for Gitleaks binary
 ├── services/
 │   ├── newt_ai/
 │   │   ├── __init__.py
@@ -21,12 +23,14 @@ EndtoEndAutomation/
 │       ├── __init__.py
 │       ├── config.json         # FinQ analytics parameters & risk thresholds
 │       └── routes.py           # FinQ routes (status, config, analyze)
+├── .editorconfig               # Editor whitespace & formatting rules
+├── .env.example                # Environment variables template
+├── .gitleaks.toml              # Gitleaks rule configuration (JWT & credential rules)
 ├── app.py                      # Main Flask application registering service blueprints
 ├── pyproject.toml              # Ruff linter and code formatter settings
-├── .editorconfig               # Editor whitespace & formatting rules
-├── test_app.py                 # Automated test suite
 ├── requirements.txt            # Python dependencies
-└── .env.example                # Environment variables template
+├── test_app.py                 # Application unit tests
+└── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
 ```
 
 ---
@@ -63,7 +67,7 @@ Developers can modify code or configuration files locally for each service:
 
 ---
 
-## Code Quality & Local Accident Prevention
+## Code Quality, Accident Prevention & Local Blocking
 
 ### 1. Integrated Linters & Formatters
 - Uses **Ruff** for sub-millisecond linting and code formatting:
@@ -75,22 +79,53 @@ Developers can modify code or configuration files locally for each service:
 ### 2. Automatic Cleanup (Trailing Whitespace)
 - Configured in [`.editorconfig`](.editorconfig) (`trim_trailing_whitespace = true`) and [`.vscode/settings.json`](.vscode/settings.json) (`files.trimTrailingWhitespace: true`).
 
-### 3. Preventing Local Accidents
-- A Git pre-commit hook ([`.githooks/pre-commit`](.githooks/pre-commit)) automatically triggers before every commit:
-  - 🚫 **Blocks direct commits to `main`/`master`** (requires a feature branch).
-  - 🚫 **Blocks committing `.env` secrets or detected API tokens**.
+### 3. Local Blocking (Gitleaks & Active JWT / Credential Prevention)
+- The Git pre-commit hook ([`.githooks/pre-commit`](.githooks/pre-commit)) automatically triggers before every commit:
+  - 🚫 **Blocks direct commits to `main`/`master`** (requires working on a feature branch).
+  - 🚫 **Blocks committing `.env` files** (while allowing safe `.env.example`).
+  - 🚫 **Runs Gitleaks staged protection (`gitleaks protect --staged`)**:
+    - If Gitleaks detects a **hardcoded credential** (e.g., AWS, GitHub, Stripe, API keys, private keys) or an **active JWT token** (`eyJ...`), the **commit is immediately aborted**.
+    - A dual-layer fallback regex scanner ensures active JWT tokens and credentials are also caught even if Gitleaks binary is temporarily unavailable.
   - 🚫 **Rejects commits with trailing whitespace**.
-  - 🚫 **Runs Ruff and unit tests** before allowing the commit to proceed.
+  - 🚫 **Runs Ruff linter/formatter and full automated test suite**.
+
+#### Developer Sanitization Workflow:
+When a commit is aborted due to a secret or JWT token:
+1. **Sanitize code**: Replace hardcoded tokens/credentials with environment variables (e.g., `os.getenv("JWT_TOKEN")` or `os.getenv("API_KEY")`).
+2. **Rotate secrets**: If an active production credential was staged or exposed, revoke and rotate it immediately.
+3. **Unstage offending file**:
+   ```bash
+   git restore --staged <offending-file>
+   ```
+4. **Stage sanitized file**:
+   ```bash
+   git add <offending-file>
+   ```
+5. **Retry commit**:
+   ```bash
+   git commit -m "<commit message>"
+   ```
+
+#### Installing Gitleaks Locally:
+Run the bundled installer script to install Gitleaks into `.venv/bin/` or `~/.local/bin/`:
+```bash
+./scripts/install-gitleaks.sh
+```
+Verify installation:
+```bash
+gitleaks version
+```
 
 ---
 
 ## How to Run & Test Locally
 
 ### 1. Run Automated Tests
+Run all unit and security tests (including local blocking tests):
 ```bash
-python3 test_app.py
+python3 -m unittest discover -s . -p "test_*.py"
 # or with virtual environment:
-.venv/bin/python test_app.py
+.venv/bin/python -m unittest discover -s . -p "test_*.py"
 ```
 
 ### 2. Start Application Locally
