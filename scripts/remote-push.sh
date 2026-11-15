@@ -20,9 +20,10 @@ if ! git remote get-url "$REMOTE_NAME" >/dev/null 2>&1; then
 fi
 
 # 2. Ensure credential helper is configured securely via environment variable
-if [ -n "$GITHUB_ENTERPRISE_TOKEN" ]; then
+AUTH_TOKEN="${GITHUB_ENTERPRISE_TEST_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}"
+if [ -n "$AUTH_TOKEN" ]; then
     echo "🔑 Configuring secure authentication via GITHUB_ENTERPRISE_TOKEN..."
-    git config credential."https://github.boschdevcloud.com".helper '!f() { echo "username=x-access-token"; echo "password=$GITHUB_ENTERPRISE_TOKEN"; }; f'
+    git config credential."https://github.boschdevcloud.com".helper '!f() { echo "username=x-access-token"; echo "password=${GITHUB_ENTERPRISE_TEST_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}"; }; f'
 else
     echo "⚠️  GITHUB_ENTERPRISE_TOKEN not set in environment. Standard credential prompts will apply."
 fi
