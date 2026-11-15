@@ -8,6 +8,7 @@ description = "Global allowlists for safe files, examples, and security test sui
 paths = [
     '''^\.env\.example$''',
     '''^test_local_blocking\.py$''',
+    '''^test_remote_push\.py$''',
 ]
 
 [[rules]]

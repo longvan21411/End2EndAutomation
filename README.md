@@ -1,6 +1,6 @@
 # End2EndAutomation Platform
 
-A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, and end-to-end automation pipelines.
+A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, and secure remote pushing to GitHub Enterprise.
 
 ---
 
@@ -9,11 +9,13 @@ A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-
 ```text
 EndtoEndAutomation/
 ├── .githooks/
-│   └── pre-commit              # Accident prevention & Local Blocking pre-commit hook
+│   ├── pre-commit              # Accident prevention & Local Blocking pre-commit hook
+│   └── pre-push                # Clean code & security enforcement pre-push hook
 ├── .vscode/
 │   └── settings.json           # VS Code auto-format, whitespace trimming & venv
 ├── scripts/
-│   └── install-gitleaks.sh     # Local installer for Gitleaks binary
+│   ├── install-gitleaks.sh     # Local installer for Gitleaks binary
+│   └── remote-push.sh          # Helper script for secure push to GitHub Enterprise
 ├── services/
 │   ├── newt_ai/
 │   │   ├── __init__.py
@@ -30,7 +32,8 @@ EndtoEndAutomation/
 ├── pyproject.toml              # Ruff linter and code formatter settings
 ├── requirements.txt            # Python dependencies
 ├── test_app.py                 # Application unit tests
-└── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
+├── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
+└── test_remote_push.py         # Automated tests for pre-push security & Remote Push
 ```
 
 ---
@@ -106,14 +109,35 @@ When a commit is aborted due to a secret or JWT token:
    git commit -m "<commit message>"
    ```
 
-#### Installing Gitleaks Locally:
-Run the bundled installer script to install Gitleaks into `.venv/bin/` or `~/.local/bin/`:
+---
+
+## Remote Push to GitHub Enterprise
+
+Clean code is securely pushed to the remote repository on **GitHub Enterprise** (`https://github.boschdevcloud.com/TVV2HC/End2EndAutomation.git`).
+
+### 1. Pre-Push Security & Quality Gate ([`.githooks/pre-push`](.githooks/pre-push))
+Every `git push` invocation automatically executes `.githooks/pre-push`:
+- 🔒 **Gitleaks Commit Range Scan**: Scans all commits being pushed for hardcoded secrets, credentials, or active JWT tokens.
+- 🎨 **Linter & Formatting Gate**: Runs Ruff checks to guarantee code formatting.
+- 🧪 **Automated Test Suite**: Executes all unit and security test suites.
+- 🚫 **Push Aborted**: If any credential, token, lint failure, or test failure is found, the push is **aborted locally** before any data reaches the remote server.
+
+### 2. Secure Authentication (Zero Secret Leakage)
+Credentials are not stored in `.git/config` or URLs. Authentication is handled dynamically through Git's credential helper utilizing the `$GITHUB_ENTERPRISE_TOKEN` environment variable:
 ```bash
-./scripts/install-gitleaks.sh
+git config credential."https://github.boschdevcloud.com".helper \
+  '!f() { echo "username=x-access-token"; echo "password=$GITHUB_ENTERPRISE_TOKEN"; }; f'
 ```
-Verify installation:
+
+### 3. Pushing Clean Code to GitHub Enterprise
+You can push directly using standard Git or the bundled helper script:
+
 ```bash
-gitleaks version
+# Using standard git push:
+git push enterprise feature/local-development
+
+# Or using the remote push helper script:
+./scripts/remote-push.sh
 ```
 
 ---
@@ -121,7 +145,7 @@ gitleaks version
 ## How to Run & Test Locally
 
 ### 1. Run Automated Tests
-Run all unit and security tests (including local blocking tests):
+Run all unit, security, and pre-push tests:
 ```bash
 python3 -m unittest discover -s . -p "test_*.py"
 # or with virtual environment:
