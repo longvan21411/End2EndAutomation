@@ -10,6 +10,7 @@ paths = [
     '''^test_local_blocking\.py$''',
     '''^test_remote_push\.py$''',
     '''^test_ci_gate\.py$''',
+    '''^test_cd_gate\.py$''',
     '''^instruction\.md$''',
 ]
 

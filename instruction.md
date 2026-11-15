@@ -1,6 +1,6 @@
 # End2EndAutomation Platform — Developer Instructions & Pipeline Guide
 
-Welcome to the **End2EndAutomation Platform**. This instruction manual provides a comprehensive, step-by-step operational guide for developers to set up their local environment, develop micro-services, enforce code quality, pass local security blocking gates, securely push clean code to **GitHub Enterprise**, and satisfy the **Continuous Integration (CI Gate - G1)** automated verification gate.
+Welcome to the **End2EndAutomation Platform**. This instruction manual provides a comprehensive, step-by-step operational guide for developers to set up their local environment, develop micro-services, enforce code quality, pass local security blocking gates, securely push clean code to **GitHub Enterprise**, satisfy the **Continuous Integration (CI Gate - G1)** automated verification gate, and deploy safely through **Continuous Deployment (CD Gate - G2)**.
 
 ---
 
@@ -14,13 +14,14 @@ Welcome to the **End2EndAutomation Platform**. This instruction manual provides 
 6. [Phase 5: Secure Remote Push to GitHub Enterprise (Pre-Push)](#phase-5-secure-remote-push-to-github-enterprise-pre-push)
 7. [Phase 6: Testing & Quality Verification](#phase-6-testing--quality-verification)
 8. [Phase 7: Continuous Integration (CI Gate - G1)](#phase-7-continuous-integration-ci-gate---g1)
-9. [Quick Reference Command Cheat Sheet](#quick-reference-command-cheat-sheet)
+9. [Phase 8: Continuous Deployment (CD Gate - G2)](#phase-8-continuous-deployment-cd-gate---g2)
+10. [Quick Reference Command Cheat Sheet](#quick-reference-command-cheat-sheet)
 
 ---
 
 ## 1. Pipeline & Architecture Overview
 
-The End2EndAutomation platform enforces a strict **Shift-Left Security**, **Local Accident Prevention**, and **Continuous Integration Gate (G1)** pipeline:
+The End2EndAutomation platform enforces a strict **Shift-Left Security**, **Local Accident Prevention**, **CI Quality Boundary (G1)**, and **CD Safe Delivery (G2)** pipeline:
 
 ```mermaid
 flowchart TD
@@ -58,11 +59,24 @@ flowchart TD
         E --> E1["Trigger CI (PR / Push)"]
         E1 --> E2["Checkout Repository (actions/checkout)"]
         E2 --> E3["Reusable Environment Setup (Python 3.12 + Pip Cache)"]
-        E3 --> E4["Unit Tests Execution (19+ Tests)"]
+        E3 --> E4["Unit Tests Execution (27+ Tests)"]
         E3 --> E5["Compliance Check (Trivy & OSV-Scanner)"]
         E4 & E5 --> E6{"Gate Evaluation Criteria"}
         E6 -- "Vulnerabilities or Failures" --> E6_Fail["❌ Fail and Block (PR Blocked)"]
         E6 -- "All Checks Passed" --> E6_Pass["✅ Approve Merge (PR Ready to Merge)"]
+    end
+
+    E6_Pass -->|"PR Merged into main / Release Tag"| F["4. Continuous Deployment (CD Gate - G2)"]
+
+    subgraph CDGateG2["Continuous Deployment (CD Gate - G2)"]
+        F --> F1["Trigger CD (main Push / Tag / Dispatch)"]
+        F1 --> F2["Artifact Packaging (Dockerfile & Gunicorn)"]
+        F2 --> F3["Container Security Gate (Trivy Scan)"]
+        F3 --> F4["Deploy to Target Environment (Staging / Prod)"]
+        F4 --> F5["Post-Deployment Smoke Tests (smoke-test.sh)"]
+        F5 --> F6{"Health Check Verification"}
+        F6 -- "Smoke Tests Failed" --> F6_Fail["❌ Fail and Rollback (Restore Stable Instance)"]
+        F6 -- "Smoke Tests Passed" --> F6_Pass["🎉 Approve Release (Deployment Healthy & Active)"]
     end
 ```
 
@@ -259,7 +273,7 @@ If Gitleaks detects a secret or JWT token, your commit will be **aborted immedia
 Never write personal access tokens into `.git/config` or remote URLs. Authentication is handled dynamically through the environment variable `$GITHUB_ENTERPRISE_TOKEN`:
 ```bash
 git config credential."https://github.boschdevcloud.com".helper \
-  '!f() { echo "username=x-access-token"; echo "password=$GITHUB_ENTERPRISE_TOKEN"; }; f'
+  '!f() { echo "username=x-access-token"; echo "password=${GITHUB_ENTERPRISE_TEST_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}"; }; f'
 ```
 
 ### 5.2 Pre-Push Hook Gates
@@ -294,7 +308,7 @@ Output upon success:
 Always verify your changes by executing the test suite locally.
 
 ### 6.1 Run All Tests
-To discover and run all unit and security tests:
+To discover and run all unit, security, and gate tests:
 ```bash
 .venv/bin/python -m unittest discover -s . -p "test_*.py"
 ```
@@ -306,119 +320,109 @@ To discover and run all unit and security tests:
 | [`test_local_blocking.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_local_blocking.py) | Pre-commit security tests | Active JWT blocking, credential blocking, sanitization workflow, `.env` file protection |
 | [`test_remote_push.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_remote_push.py) | Pre-push security tests | Pre-push JWT blocking, credential blocking, clean push authorization, credential helper security |
 | [`test_ci_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_ci_gate.py) | CI Gate (G1) validation tests | Workflow structure, reusable composite action, compliance check scripts, G1 function coverage |
+| [`test_cd_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_cd_gate.py) | CD Gate (G2) validation tests | CD workflow YAML, Dockerfile rootless spec, deployment script, smoke test execution |
 
 ---
 
 ## Phase 7: Continuous Integration (CI Gate - G1)
 
-The **Continuous Integration Gate (G1)** acts as the automated quality and security boundary in GitHub Enterprise. It runs automatically on Pull Requests and commits, executing 7 core functions before granting merge approval into the `main` branch.
+The **Continuous Integration Gate (G1)** acts as the automated quality and security boundary in GitHub Enterprise. It runs automatically on Pull Requests and commits across 7 core functions:
 
-### 7.1 Function 1: Trigger CI
-The CI workflow ([`.github/workflows/ci-gate-g1.yml`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/workflows/ci-gate-g1.yml)) triggers under the following events:
-- **Pull Requests**: Whenever a PR targeting `main` is `opened`, `synchronize` (new commit pushed), or `reopened`.
-- **Pushes**: Pushes to `main` and all `feature/**` branches.
-- **Manual Trigger**: Via `workflow_dispatch` from the GitHub Enterprise Actions UI.
+1. **Trigger CI**: Automatically runs on PRs (opened, synchronized, reopened) targeting `main` and pushes to `main` and `feature/**`.
+2. **Checkout**: Securely checks out repository source tree (`actions/checkout@v4`).
+3. **Reusable Environment Setup**: Uses composite action ([`.github/actions/setup-env`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/actions/setup-env)) with Python 3.12 and pip cache.
+4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s . -p "test_*.py"`).
+5. **Compliance Check (Trivy / OSV)**:
+   - **Trivy**: Scans filesystem and dependencies for `HIGH` and `CRITICAL` vulnerabilities.
+   - **OSV-Scanner**: Scans `requirements.txt` against open-source vulnerability databases.
+   - Local command: `./scripts/compliance-check.sh`
+6. **Fail and Block**: If any test, linter, or compliance check fails, the gate fails and blocks PR merge into `main`.
+7. **Approve Merge**: When all quality, test, and compliance requirements pass, the gate issues the G1 Approval certificate and marks the PR ready for merge.
+
+---
+
+## Phase 8: Continuous Deployment (CD Gate - G2)
+
+The **Continuous Deployment Gate (G2)** governs the safe delivery of merged code into target environments (**Staging** and **Production**). It enforces automated packaging, container vulnerability scanning, environment deployment, smoke tests, and automated rollback upon failure.
+
+### 8.1 Function 1: Trigger CD
+The CD workflow ([`.github/workflows/cd-gate-g2.yml`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/workflows/cd-gate-g2.yml)) triggers under the following conditions:
+- **Merge to Main**: Triggered on push to `main` (when a PR is approved and merged from CI Gate G1).
+- **Release Tags**: Pushing tags matching `v*.*.*`.
+- **Manual Dispatch**: Via `workflow_dispatch` with target environment selection (`staging` or `production`).
 
 ```yaml
 on:
   push:
-    branches: [main, 'feature/**']
-  pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened]
+    tags: ['v*.*.*']
   workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target Deployment Environment'
+        required: true
+        default: 'staging'
+        type: choice
+        options: [staging, production]
 ```
 
-### 7.2 Function 2: Checkout
-Securely checks out the repository and commit history using standard `actions/checkout@v4`:
-```yaml
-- name: 📥 Checkout Source Code
-  uses: actions/checkout@v4
-  with:
-    fetch-depth: 0
-```
+### 8.2 Function 2: Artifact Packaging & Container Build
+The platform uses a rootless, multi-stage production [`Dockerfile`](file:///home/tvv2hc/topics/EndtoEndAutomation/Dockerfile):
+- **Builder Stage**: Installs production dependencies in an isolated build cache.
+- **Runner Stage**: Creates a non-root system user (`appuser:appgroup`), copies runtime libraries, and configures a built-in Docker `HEALTHCHECK`.
+- **Production Server**: Runs Gunicorn WSGI with worker concurrency.
+- **[`.dockerignore`](file:///home/tvv2hc/topics/EndtoEndAutomation/.dockerignore)**: Excludes `.git`, `.venv`, `.env`, tests, and development caches.
 
-### 7.3 Function 3: Reusable Environment Setup
-To prevent duplicated configuration and speed up CI runs, all jobs leverage the repository's **Composite Action** ([`.github/actions/setup-env/action.yml`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/actions/setup-env/action.yml)):
-- Configures Python 3.12 via `actions/setup-python@v5`.
-- Automatically restores and saves `pip` cache (`cache: 'pip'`).
-- Installs and upgrades dependencies from `requirements.txt`.
-- Verifies Python and pip environment health.
+### 8.3 Function 3: Container Security & Compliance Gate
+Prior to deployment, the release artifact is scanned with **Trivy**:
+- Scans for OS and application package vulnerabilities.
+- Fails with exit code `1` if any `HIGH` or `CRITICAL` vulnerability is detected.
 
-Usage in any workflow job:
-```yaml
-- name: ⚙️ Reusable Environment Setup
-  uses: ./.github/actions/setup-env
-  with:
-    python-version: '3.12'
-```
-
-### 7.4 Function 4: Unit Tests
-Executes the automated unit, API, and security test suites using Python's built-in discovery:
-```yaml
-- name: 🧪 Execute Unit Test Suite
-  run: |
-    python -m unittest discover -s . -p "test_*.py"
-```
-All 23 test cases must pass with exit code `0`. If any test asserts failure or raises an unhandled exception, the job fails.
-
-### 7.5 Function 5: Compliance Check (Trivy / OSV)
-Ensures zero high-severity vulnerabilities or vulnerable third-party dependencies exist:
-1. **Trivy Vulnerability Scan**:
-   - Scans language packages and filesystem dependencies for known CVEs.
-   - Fails if any `HIGH` or `CRITICAL` severity vulnerability is found:
-     ```yaml
-     - name: 🔍 Trivy Vulnerability Scanner
-       uses: aquasecurity/trivy-action@master
-       with:
-         scan-type: 'fs'
-         scan-ref: '.'
-         scanners: 'vuln'
-         severity: 'HIGH,CRITICAL'
-         exit-code: '1'
-     ```
-2. **Google OSV-Scanner**:
-   - Queries the open-source vulnerability database against `requirements.txt`:
-     ```yaml
-     - name: 🔍 Google OSV-Scanner Dependency Audit
-       uses: google/osv-scanner-action@v1.9.0
-       with:
-         scan-args: |--
-           --lockfile=requirements.txt
-           .
-     ```
-
-#### Local Compliance Check
-Developers can run the exact same compliance scan locally prior to pushing:
+### 8.4 Function 4: Deploy to Target Environment
+Deployment is orchestrated via [`scripts/deploy.sh`](file:///home/tvv2hc/topics/EndtoEndAutomation/scripts/deploy.sh):
 ```bash
-./scripts/compliance-check.sh
+./scripts/deploy.sh staging 5000
+# or for production:
+./scripts/deploy.sh production 5000
 ```
+- Creates an isolated runtime directory (`/tmp/end2end-deploy/<env>`).
+- Preserves the previous active process ID (`app.pid.bak`) for instant rollback.
+- Spawns the new Gunicorn application service daemon.
 
-### 7.6 Function 6: Fail and Block
-If **any** gate condition fails (Ruff linter, unit tests, Trivy CVEs, or OSV audit):
-- The `ci-gate-decision` job detects the non-success state.
-- Exits with `exit 1` to fail the GitHub status check.
-- **Blocks the Pull Request from merging** into `main` on GitHub Enterprise.
-- Emits detailed diagnosis identifying which component caused the block.
+### 8.5 Function 5: Post-Deployment Smoke Tests & Health Checks
+Immediately following process launch, [`scripts/smoke-test.sh`](file:///home/tvv2hc/topics/EndtoEndAutomation/scripts/smoke-test.sh) executes live verification against all micro-services:
+1. **Service Responsiveness**: Probes root endpoint until server is ready.
+2. **Root Endpoint**: Verifies metadata and micro-service routing index (`GET /`).
+3. **Newt AI Status & Inference**: Probes health (`GET /api/newt-ai/status`) and runs inference (`POST /api/newt-ai/infer`).
+4. **FinQ Status & Analytics**: Probes health (`GET /api/finq/status`) and runs risk assessment (`POST /api/finq/analyze`).
+5. **Items CRUD API**: Verifies item store retrieval (`GET /api/items`).
+
+### 8.6 Function 6: Fail and Rollback
+If any smoke test fails, the deployment script triggers an immediate automated rollback:
+- Traps failure signals (`trap rollback ERR`).
+- Terminates the newly launched unhealthy process (`kill -9`).
+- Restores the previous stable revision from `app.pid.bak`.
+- Blocks traffic from reaching the corrupted deployment.
 
 ```bash
-❌ [CI Gate G1]: FAIL AND BLOCK!
-   One or more required CI gate checks failed.
-   Pull Request merge is BLOCKED.
-   Developer must remediate failures before merge approval.
+❌ [CD Gate G2]: FAIL AND ROLLBACK!
+   Deployment or smoke test verification failed.
+   Traffic to broken release is blocked.
+   Rollback executed to protect production reliability.
 ```
 
-### 7.7 Function 7: Approve Merge
-When all prerequisite jobs complete with `success`:
-- The gate emits the **G1 Approval Certification**.
-- Sets the CI status check to green (`SUCCESS`).
-- Authorizes the Pull Request for merging into `main`.
+### 8.7 Function 7: Approve Release & Certification
+When packaging, container security scans, deployment, and all smoke tests succeed:
+- Emits the **G2 Release Certificate**.
+- Confirms the environment is active, responsive, and healthy.
 
 ```bash
-✅ [CI Gate G1]: APPROVE MERGE!
-   All automated quality, unit test, and compliance checks PASSED.
-   Branch meets all G1 compliance standards.
-   Pull Request is APPROVED for merge into main.
+🎉 [CD Gate G2]: APPROVE RELEASE!
+   Packaging: PASSED
+   Trivy Security Gate: PASSED
+   Deployment Execution: PASSED
+   Post-Deployment Smoke Tests: PASSED
+   Target Environment is HEALTHY and ACTIVE.
 ```
 
 ---
@@ -441,7 +445,7 @@ git checkout -b feature/<feature-name>
 # 4. Compliance Check Locally (Trivy & OSV)
 ./scripts/compliance-check.sh
 
-# 5. Testing
+# 5. Automated Tests (Unit, Security, CI Gate & CD Gate)
 .venv/bin/python -m unittest discover -s . -p "test_*.py"
 
 # 6. Local Commit (triggers pre-commit Local Blocking)
@@ -450,4 +454,8 @@ git commit -m "feat: description of work"
 
 # 7. Remote Push to GitHub Enterprise (triggers pre-push security)
 ./scripts/remote-push.sh enterprise
+
+# 8. Local Deployment & Smoke Test (CD Gate G2)
+./scripts/deploy.sh staging 5000
+./scripts/smoke-test.sh http://127.0.0.1:5000
 ```

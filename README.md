@@ -1,6 +1,6 @@
 # End2EndAutomation Platform
 
-A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, secure remote pushing to GitHub Enterprise, and automated **Continuous Integration (CI Gate - G1)** compliance pipelines.
+A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, secure remote pushing to GitHub Enterprise, **Continuous Integration (CI Gate - G1)**, and **Continuous Deployment (CD Gate - G2)** pipelines.
 
 ---
 
@@ -12,7 +12,8 @@ EndtoEndAutomation/
 │   ├── actions/
 │   │   └── setup-env/action.yml # Reusable Python environment composite action
 │   └── workflows/
-│       └── ci-gate-g1.yml       # Continuous Integration (CI Gate - G1) pipeline
+│       ├── ci-gate-g1.yml       # Continuous Integration (CI Gate - G1) pipeline
+│       └── cd-gate-g2.yml       # Continuous Deployment (CD Gate - G2) pipeline
 ├── .githooks/
 │   ├── pre-commit              # Accident prevention & Local Blocking pre-commit hook
 │   └── pre-push                # Clean code & security enforcement pre-push hook
@@ -20,8 +21,10 @@ EndtoEndAutomation/
 │   └── settings.json           # VS Code auto-format, whitespace trimming & venv
 ├── scripts/
 │   ├── compliance-check.sh     # Local Trivy & OSV-Scanner compliance auditor
+│   ├── deploy.sh               # Local & automated deployment orchestrator with rollback
 │   ├── install-gitleaks.sh     # Local installer for Gitleaks binary
-│   └── remote-push.sh          # Helper script for secure push to GitHub Enterprise
+│   ├── remote-push.sh          # Helper script for secure push to GitHub Enterprise
+│   └── smoke-test.sh           # Post-deployment live API smoke test suite
 ├── services/
 │   ├── newt_ai/
 │   │   ├── __init__.py
@@ -31,14 +34,17 @@ EndtoEndAutomation/
 │       ├── __init__.py
 │       ├── config.json         # FinQ analytics parameters & risk thresholds
 │       └── routes.py           # FinQ routes (status, config, analyze)
+├── .dockerignore               # Container build exclusions
 ├── .editorconfig               # Editor whitespace & formatting rules
 ├── .env.example                # Environment variables template
 ├── .gitleaks.toml              # Gitleaks rule configuration (JWT & credential rules)
+├── Dockerfile                  # Multi-stage rootless production container build
 ├── app.py                      # Main Flask application registering service blueprints
 ├── instruction.md              # Complete developer manual & pipeline instruction guide
 ├── pyproject.toml              # Ruff linter and code formatter settings
 ├── requirements.txt            # Python dependencies
 ├── test_app.py                 # Application unit tests
+├── test_cd_gate.py             # Automated tests for CD Gate (G2) deployment & rollback
 ├── test_ci_gate.py             # Automated tests for CI Gate (G1) functions
 ├── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
 └── test_remote_push.py         # Automated tests for pre-push security & Remote Push
@@ -134,7 +140,7 @@ Every `git push` invocation automatically executes `.githooks/pre-push`:
 Credentials are not stored in `.git/config` or URLs. Authentication is handled dynamically through Git's credential helper utilizing the `$GITHUB_ENTERPRISE_TOKEN` environment variable:
 ```bash
 git config credential."https://github.boschdevcloud.com".helper \
-  '!f() { echo "username=x-access-token"; echo "password=$GITHUB_ENTERPRISE_TOKEN"; }; f'
+  '!f() { echo "username=x-access-token"; echo "password=${GITHUB_ENTERPRISE_TEST_TOKEN:-$GITHUB_ENTERPRISE_TOKEN}"; }; f'
 ```
 
 ### 3. Pushing Clean Code to GitHub Enterprise
@@ -167,10 +173,24 @@ The **Continuous Integration Gate (G1)** ([`.github/workflows/ci-gate-g1.yml`](.
 
 ---
 
+## Continuous Deployment (CD Gate - G2)
+
+The **Continuous Deployment Gate (G2)** ([`.github/workflows/cd-gate-g2.yml`](.github/workflows/cd-gate-g2.yml)) automates safe delivery to target environments (`staging` and `production`):
+
+1. **Trigger CD**: Runs on push to `main` (when PRs merge after G1 approval), release tags (`v*.*.*`), or via manual dispatch.
+2. **Artifact Packaging**: Builds rootless container image using multi-stage [`Dockerfile`](Dockerfile) with Gunicorn WSGI.
+3. **Container Security Gate**: Scans release artifact using Trivy for vulnerabilities.
+4. **Deployment Orchestration**: Executes [`scripts/deploy.sh`](scripts/deploy.sh) with automatic process tracking.
+5. **Post-Deployment Smoke Tests**: Runs [`scripts/smoke-test.sh`](scripts/smoke-test.sh) against live endpoints (`/`, `/api/newt-ai/status`, `/api/finq/status`, inference and risk endpoints).
+6. **Fail and Rollback**: Automatically terminates unhealthy containers and restores previous revision upon failure.
+7. **Approve Release**: Emits the G2 Deployment Certificate confirming environment health.
+
+---
+
 ## How to Run & Test Locally
 
 ### 1. Run Automated Tests
-Run all unit, security, and CI gate verification tests:
+Run all 27 unit, security, CI, and CD gate tests:
 ```bash
 python3 -m unittest discover -s . -p "test_*.py"
 # or with virtual environment:
@@ -182,7 +202,13 @@ python3 -m unittest discover -s . -p "test_*.py"
 ./scripts/compliance-check.sh
 ```
 
-### 3. Start Application Locally
+### 3. Deploy & Run Smoke Tests Locally (CD Gate G2)
+```bash
+./scripts/deploy.sh staging 5000
+./scripts/smoke-test.sh http://127.0.0.1:5000
+```
+
+### 4. Start Application Locally
 ```bash
 python3 app.py
 # or with virtual environment:
