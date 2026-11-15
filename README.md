@@ -1,69 +1,76 @@
-# End2EndAutomation - Simple RESTful API
+# End2EndAutomation Platform
 
-A lightweight RESTful API built in Python using Flask, with full support for GET and POST operations.
-
-## Features
-- **GET `/`**: Welcome message and list of available endpoints.
-- **GET `/api/items`**: Retrieve all items.
-- **GET `/api/items/<id>`**: Retrieve a specific item by its ID.
-- **POST `/api/items`**: Create a new item (requires JSON payload with at least `name`).
+A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development and end-to-end automation pipelines.
 
 ---
 
-## How to Run
+## Architecture & Project Structure
 
-### Option 1: Using Virtual Environment (Recommended)
-
-1. Activate the virtual environment:
-   ```bash
-   source .venv/bin/activate
-   ```
-2. Run the application:
-   ```bash
-   python app.py
-   ```
-   *(Or run directly without activating: `.venv/bin/python app.py`)*
-
-### Option 2: Using System Python
-
-```bash
-python3 app.py
+```text
+EndtoEndAutomation/
+├── services/
+│   ├── newt_ai/
+│   │   ├── __init__.py
+│   │   ├── config.json         # Newt AI model parameters & feature flags
+│   │   └── routes.py           # Newt AI routes (status, config, infer)
+│   └── finq/
+│       ├── __init__.py
+│       ├── config.json         # FinQ analytics parameters & risk thresholds
+│       └── routes.py           # FinQ routes (status, config, analyze)
+├── app.py                      # Main Flask application registering service blueprints
+├── test_app.py                 # Automated test suite
+├── requirements.txt            # Python dependencies
+├── .env.example                # Environment variables template
+└── .vscode/settings.json       # Auto-activation config for VS Code
 ```
 
-The server will start on `http://127.0.0.1:5000`.
+---
+
+## 1. Local Development (Newt AI & FinQ)
+
+Developers can modify code or configuration files locally for each service:
+
+### A. Newt AI
+- **Configuration**: Edit [`services/newt_ai/config.json`](services/newt_ai/config.json) (e.g. `model`, `temperature`, `max_tokens`).
+- **Endpoints**:
+  - `GET  /api/newt-ai/status` — Service health and metadata.
+  - `GET  /api/newt-ai/config` — View current configuration.
+  - `POST /api/newt-ai/config` — Update configuration dynamically.
+  - `POST /api/newt-ai/infer` — Run inference with prompt payload:
+    ```bash
+    curl -X POST http://127.0.0.1:5000/api/newt-ai/infer \
+         -H "Content-Type: application/json" \
+         -d '{"prompt": "Analyze dataset variance"}'
+    ```
+
+### B. FinQ (Financial Analytics)
+- **Configuration**: Edit [`services/finq/config.json`](services/finq/config.json) (e.g. `risk_tolerance_threshold`, `supported_assets`, `default_currency`).
+- **Endpoints**:
+  - `GET  /api/finq/status` — Service health and metadata.
+  - `GET  /api/finq/config` — View current configuration.
+  - `POST /api/finq/config` — Update configuration dynamically.
+  - `POST /api/finq/analyze` — Run financial risk evaluation:
+    ```bash
+    curl -X POST http://127.0.0.1:5000/api/finq/analyze \
+         -H "Content-Type: application/json" \
+         -d '{"asset": "EQUITY", "amount": 10000}'
+    ```
 
 ---
 
-## Testing the API
+## How to Run & Test Locally
 
-### 1. Run Automated Unit Tests
+### 1. Run Automated Tests
+```bash
+python3 test_app.py
+# or with virtual environment:
+.venv/bin/python test_app.py
+```
 
-- With virtual environment:
-  ```bash
-  .venv/bin/python test_app.py
-  # or after 'source .venv/bin/activate':
-  python test_app.py
-  ```
-- With system Python:
-  ```bash
-  python3 test_app.py
-  ```
-
-### 2. Using `curl`
-
-- **Get all items**:
-  ```bash
-  curl -X GET http://127.0.0.1:5000/api/items
-  ```
-
-- **Get a single item**:
-  ```bash
-  curl -X GET http://127.0.0.1:5000/api/items/1
-  ```
-
-- **Create a new item (POST)**:
-  ```bash
-  curl -X POST http://127.0.0.1:5000/api/items \
-       -H "Content-Type: application/json" \
-       -d '{"name": "Item 3", "description": "This is item 3"}'
-  ```
+### 2. Start Application Locally
+```bash
+python3 app.py
+# or with virtual environment:
+.venv/bin/python app.py
+```
+Server runs at `http://127.0.0.1:5000`.

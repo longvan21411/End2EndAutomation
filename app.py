@@ -1,6 +1,13 @@
+import os
 from flask import Flask, jsonify, request
+from services.newt_ai import newt_ai_bp
+from services.finq import finq_bp
 
 app = Flask(__name__)
+
+# Register blueprints for micro-services
+app.register_blueprint(newt_ai_bp)
+app.register_blueprint(finq_bp)
 
 # In-memory storage for items
 items = [
@@ -11,11 +18,20 @@ items = [
 @app.route("/", methods=["GET"])
 def home():
     return jsonify({
-        "message": "Welcome to the RESTful API",
-        "endpoints": {
-            "GET /api/items": "Retrieve all items",
-            "GET /api/items/<id>": "Retrieve a specific item",
-            "POST /api/items": "Create a new item"
+        "message": "Welcome to the End-to-End Automation API Platform",
+        "services": {
+            "newt_ai": {
+                "base_url": "/api/newt-ai",
+                "endpoints": ["GET /status", "GET /config", "POST /config", "POST /infer"]
+            },
+            "finq": {
+                "base_url": "/api/finq",
+                "endpoints": ["GET /status", "GET /config", "POST /config", "POST /analyze"]
+            },
+            "items": {
+                "base_url": "/api/items",
+                "endpoints": ["GET /api/items", "GET /api/items/<id>", "POST /api/items"]
+            }
         }
     }), 200
 
@@ -46,4 +62,5 @@ def create_item():
     return jsonify(new_item), 201
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=True)
