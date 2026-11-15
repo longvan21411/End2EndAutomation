@@ -1,0 +1,150 @@
+name: CI Gate - G1 (Continuous Integration)
+
+# ==============================================================================
+# Function 1: Trigger CI
+# Triggers on Pull Requests to main, pushes to main and feature branches,
+# and supports manual workflow execution.
+# ==============================================================================
+on:
+  push:
+    branches:
+      - main
+      - 'feature/**'
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+
+jobs:
+  # ============================================================================
+  # Function 2 & 3: Checkout, Reusable Environment Setup & Code Hygiene
+  # ============================================================================
+  code-hygiene:
+    name: 🎨 Code Hygiene & Linting
+    runs-on: ubuntu-latest
+    steps:
+      # Function 2: Checkout
+      - name: 📥 Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Function 3: Reusable Environment Setup
+      - name: ⚙️ Reusable Environment Setup
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: '3.12'
+
+      - name: 🧹 Run Ruff Linter & Formatting Check
+        run: |
+          ruff check .
+          ruff format --check .
+
+  # ============================================================================
+  # Function 4: Unit Tests
+  # ============================================================================
+  unit-tests:
+    name: 🧪 Automated Unit & Security Tests
+    runs-on: ubuntu-latest
+    needs: [code-hygiene]
+    steps:
+      # Function 2: Checkout
+      - name: 📥 Checkout Source Code
+        uses: actions/checkout@v4
+
+      # Function 3: Reusable Environment Setup
+      - name: ⚙️ Reusable Environment Setup
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: '3.12'
+
+      # Function 4: Unit Tests Execution
+      - name: 🧪 Execute Unit Test Suite
+        run: |
+          python -m unittest discover -s . -p "test_*.py"
+
+  # ============================================================================
+  # Function 5: Compliance Check (Trivy / OSV)
+  # ============================================================================
+  compliance-check:
+    name: 🛡️ Compliance Check (Trivy / OSV)
+    runs-on: ubuntu-latest
+    needs: [code-hygiene]
+    steps:
+      # Function 2: Checkout
+      - name: 📥 Checkout Source Code
+        uses: actions/checkout@v4
+
+      # Function 3: Reusable Environment Setup
+      - name: ⚙️ Reusable Environment Setup
+        uses: ./.github/actions/setup-env
+        with:
+          python-version: '3.12'
+
+      # Function 5A: Trivy Vulnerability Scan
+      - name: 🔍 Trivy Vulnerability Scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln'
+          severity: 'HIGH,CRITICAL'
+          exit-code: '1'
+        continue-on-error: false
+
+      # Function 5B: OSV-Scanner Compliance Audit
+      - name: 🔍 Google OSV-Scanner Dependency Audit
+        uses: google/osv-scanner-action@v1.9.0
+        with:
+          scan-args: |-
+            --lockfile=requirements.txt
+            .
+        continue-on-error: false
+
+  # ============================================================================
+  # Function 6 & 7: Fail and Block / Approve Merge (CI Gate G1 Decision)
+  # ============================================================================
+  ci-gate-decision:
+    name: 🚦 CI Gate (G1) Evaluation & Decision
+    runs-on: ubuntu-latest
+    needs: [code-hygiene, unit-tests, compliance-check]
+    if: always()
+    steps:
+      - name: 📊 Evaluate Gate Criteria
+        run: |
+          echo "================================================================================"
+          echo "🚦 CI GATE (G1) EVALUATION REPORT"
+          echo "================================================================================"
+          echo "1. Code Hygiene & Linting : ${{ needs.code-hygiene.result }}"
+          echo "2. Automated Unit Tests   : ${{ needs.unit-tests.result }}"
+          echo "3. Compliance (Trivy/OSV) : ${{ needs.compliance-check.result }}"
+          echo "================================================================================"
+
+          # Function 6: Fail and Block
+          if [ "${{ needs.code-hygiene.result }}" != "success" ] || \
+             [ "${{ needs.unit-tests.result }}" != "success" ] || \
+             [ "${{ needs.compliance-check.result }}" != "success" ]; then
+            echo ""
+            echo "❌ [CI Gate G1]: FAIL AND BLOCK!"
+            echo "   One or more required CI gate checks failed."
+            echo "   Pull Request merge is BLOCKED."
+            echo "   Developer must remediate failures before merge approval."
+            exit 1
+          fi
+
+          # Function 7: Approve Merge
+          echo ""
+          echo "✅ [CI Gate G1]: APPROVE MERGE!"
+          echo "   All automated quality, unit test, and compliance checks PASSED."
+          echo "   Branch meets all G1 compliance standards."
+          echo "   Pull Request is APPROVED for merge into main."
+          echo "================================================================================"

@@ -1,6 +1,6 @@
 # End2EndAutomation Platform — Developer Instructions & Pipeline Guide
 
-Welcome to the **End2EndAutomation Platform**. This instruction manual provides a comprehensive, step-by-step operational guide for developers to set up their local environment, develop micro-services, enforce code quality, pass local security blocking gates, and securely push clean code to **GitHub Enterprise**.
+Welcome to the **End2EndAutomation Platform**. This instruction manual provides a comprehensive, step-by-step operational guide for developers to set up their local environment, develop micro-services, enforce code quality, pass local security blocking gates, securely push clean code to **GitHub Enterprise**, and satisfy the **Continuous Integration (CI Gate - G1)** automated verification gate.
 
 ---
 
@@ -13,19 +13,20 @@ Welcome to the **End2EndAutomation Platform**. This instruction manual provides 
 5. [Phase 4: Local Blocking & Security Enforcement (Pre-Commit)](#phase-4-local-blocking--security-enforcement-pre-commit)
 6. [Phase 5: Secure Remote Push to GitHub Enterprise (Pre-Push)](#phase-5-secure-remote-push-to-github-enterprise-pre-push)
 7. [Phase 6: Testing & Quality Verification](#phase-6-testing--quality-verification)
-8. [Quick Reference Command Cheat Sheet](#quick-reference-command-cheat-sheet)
+8. [Phase 7: Continuous Integration (CI Gate - G1)](#phase-7-continuous-integration-ci-gate---g1)
+9. [Quick Reference Command Cheat Sheet](#quick-reference-command-cheat-sheet)
 
 ---
 
 ## 1. Pipeline & Architecture Overview
 
-The End2EndAutomation platform enforces a strict **Shift-Left Security** and **Quality-First** pipeline. No hardcoded secrets, active tokens, or unverified changes can enter the remote repository.
+The End2EndAutomation platform enforces a strict **Shift-Left Security**, **Local Accident Prevention**, and **Continuous Integration Gate (G1)** pipeline:
 
 ```mermaid
 flowchart TD
     A["Developer Working Tree"] -->|"git add & git commit"| B["Pre-Commit Hook (.githooks/pre-commit)"]
 
-    subgraph LocalBlocking["Local Blocking Gate"]
+    subgraph LocalBlocking["1. Local Blocking Gate (Pre-Commit)"]
         B --> B1{"Direct Commit to main/master?"}
         B1 -- "Yes" --> B1_Fail["❌ ABORT: Must use feature branch"]
         B1 -- "No" --> B2{".env File Staged?"}
@@ -41,7 +42,7 @@ flowchart TD
 
     B_Pass -->|"git push / remote-push.sh"| C["Pre-Push Hook (.githooks/pre-push)"]
 
-    subgraph PrePushGate["Pre-Push Security & Quality Gate"]
+    subgraph PrePushGate["2. Secure Remote Push Gate (Pre-Push)"]
         C --> C1{"Gitleaks Commit Range Scan"}
         C1 -- "Leaks Found" --> C1_Fail["❌ ABORT: Hardcoded credential in commit range"]
         C1 -- "Clean" --> C2{"Ruff Linter & Full Test Suite"}
@@ -49,7 +50,20 @@ flowchart TD
         C2 -- "Pass" --> C_Pass["✅ Remote Push Authorized"]
     end
 
-    C_Pass -->|"Authenticated via GITHUB_ENTERPRISE_TOKEN"| D["GitHub Enterprise Remote (https://github.boschdevcloud.com)"]
+    C_Pass -->|"Authenticated via GITHUB_ENTERPRISE_TOKEN"| D["GitHub Enterprise Remote"]
+
+    D -->|"PR Opened / Synchronized"| E["3. Continuous Integration (CI Gate - G1)"]
+
+    subgraph CIGateG1["Continuous Integration (CI Gate - G1)"]
+        E --> E1["Trigger CI (PR / Push)"]
+        E1 --> E2["Checkout Repository (actions/checkout)"]
+        E2 --> E3["Reusable Environment Setup (Python 3.12 + Pip Cache)"]
+        E3 --> E4["Unit Tests Execution (19+ Tests)"]
+        E3 --> E5["Compliance Check (Trivy & OSV-Scanner)"]
+        E4 & E5 --> E6{"Gate Evaluation Criteria"}
+        E6 -- "Vulnerabilities or Failures" --> E6_Fail["❌ Fail and Block (PR Blocked)"]
+        E6 -- "All Checks Passed" --> E6_Pass["✅ Approve Merge (PR Ready to Merge)"]
+    end
 ```
 
 ---
@@ -291,6 +305,121 @@ To discover and run all unit and security tests:
 | [`test_app.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_app.py) | Application API tests | REST endpoints, Newt AI inference, FinQ risk evaluation |
 | [`test_local_blocking.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_local_blocking.py) | Pre-commit security tests | Active JWT blocking, credential blocking, sanitization workflow, `.env` file protection |
 | [`test_remote_push.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_remote_push.py) | Pre-push security tests | Pre-push JWT blocking, credential blocking, clean push authorization, credential helper security |
+| [`test_ci_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_ci_gate.py) | CI Gate (G1) validation tests | Workflow structure, reusable composite action, compliance check scripts, G1 function coverage |
+
+---
+
+## Phase 7: Continuous Integration (CI Gate - G1)
+
+The **Continuous Integration Gate (G1)** acts as the automated quality and security boundary in GitHub Enterprise. It runs automatically on Pull Requests and commits, executing 7 core functions before granting merge approval into the `main` branch.
+
+### 7.1 Function 1: Trigger CI
+The CI workflow ([`.github/workflows/ci-gate-g1.yml`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/workflows/ci-gate-g1.yml)) triggers under the following events:
+- **Pull Requests**: Whenever a PR targeting `main` is `opened`, `synchronize` (new commit pushed), or `reopened`.
+- **Pushes**: Pushes to `main` and all `feature/**` branches.
+- **Manual Trigger**: Via `workflow_dispatch` from the GitHub Enterprise Actions UI.
+
+```yaml
+on:
+  push:
+    branches: [main, 'feature/**']
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+```
+
+### 7.2 Function 2: Checkout
+Securely checks out the repository and commit history using standard `actions/checkout@v4`:
+```yaml
+- name: 📥 Checkout Source Code
+  uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+```
+
+### 7.3 Function 3: Reusable Environment Setup
+To prevent duplicated configuration and speed up CI runs, all jobs leverage the repository's **Composite Action** ([`.github/actions/setup-env/action.yml`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/actions/setup-env/action.yml)):
+- Configures Python 3.12 via `actions/setup-python@v5`.
+- Automatically restores and saves `pip` cache (`cache: 'pip'`).
+- Installs and upgrades dependencies from `requirements.txt`.
+- Verifies Python and pip environment health.
+
+Usage in any workflow job:
+```yaml
+- name: ⚙️ Reusable Environment Setup
+  uses: ./.github/actions/setup-env
+  with:
+    python-version: '3.12'
+```
+
+### 7.4 Function 4: Unit Tests
+Executes the automated unit, API, and security test suites using Python's built-in discovery:
+```yaml
+- name: 🧪 Execute Unit Test Suite
+  run: |
+    python -m unittest discover -s . -p "test_*.py"
+```
+All 23 test cases must pass with exit code `0`. If any test asserts failure or raises an unhandled exception, the job fails.
+
+### 7.5 Function 5: Compliance Check (Trivy / OSV)
+Ensures zero high-severity vulnerabilities or vulnerable third-party dependencies exist:
+1. **Trivy Vulnerability Scan**:
+   - Scans language packages and filesystem dependencies for known CVEs.
+   - Fails if any `HIGH` or `CRITICAL` severity vulnerability is found:
+     ```yaml
+     - name: 🔍 Trivy Vulnerability Scanner
+       uses: aquasecurity/trivy-action@master
+       with:
+         scan-type: 'fs'
+         scan-ref: '.'
+         scanners: 'vuln'
+         severity: 'HIGH,CRITICAL'
+         exit-code: '1'
+     ```
+2. **Google OSV-Scanner**:
+   - Queries the open-source vulnerability database against `requirements.txt`:
+     ```yaml
+     - name: 🔍 Google OSV-Scanner Dependency Audit
+       uses: google/osv-scanner-action@v1.9.0
+       with:
+         scan-args: |--
+           --lockfile=requirements.txt
+           .
+     ```
+
+#### Local Compliance Check
+Developers can run the exact same compliance scan locally prior to pushing:
+```bash
+./scripts/compliance-check.sh
+```
+
+### 7.6 Function 6: Fail and Block
+If **any** gate condition fails (Ruff linter, unit tests, Trivy CVEs, or OSV audit):
+- The `ci-gate-decision` job detects the non-success state.
+- Exits with `exit 1` to fail the GitHub status check.
+- **Blocks the Pull Request from merging** into `main` on GitHub Enterprise.
+- Emits detailed diagnosis identifying which component caused the block.
+
+```bash
+❌ [CI Gate G1]: FAIL AND BLOCK!
+   One or more required CI gate checks failed.
+   Pull Request merge is BLOCKED.
+   Developer must remediate failures before merge approval.
+```
+
+### 7.7 Function 7: Approve Merge
+When all prerequisite jobs complete with `success`:
+- The gate emits the **G1 Approval Certification**.
+- Sets the CI status check to green (`SUCCESS`).
+- Authorizes the Pull Request for merging into `main`.
+
+```bash
+✅ [CI Gate G1]: APPROVE MERGE!
+   All automated quality, unit test, and compliance checks PASSED.
+   Branch meets all G1 compliance standards.
+   Pull Request is APPROVED for merge into main.
+```
 
 ---
 
@@ -309,13 +438,16 @@ git checkout -b feature/<feature-name>
 .venv/bin/ruff check --fix .
 .venv/bin/ruff format .
 
-# 4. Testing
+# 4. Compliance Check Locally (Trivy & OSV)
+./scripts/compliance-check.sh
+
+# 5. Testing
 .venv/bin/python -m unittest discover -s . -p "test_*.py"
 
-# 5. Local Commit (triggers pre-commit Local Blocking)
+# 6. Local Commit (triggers pre-commit Local Blocking)
 git add <files>
 git commit -m "feat: description of work"
 
-# 6. Remote Push to GitHub Enterprise (triggers pre-push security)
+# 7. Remote Push to GitHub Enterprise (triggers pre-push security)
 ./scripts/remote-push.sh enterprise
 ```

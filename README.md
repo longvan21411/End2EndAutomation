@@ -1,6 +1,6 @@
 # End2EndAutomation Platform
 
-A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, and secure remote pushing to GitHub Enterprise.
+A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-modules, supporting full local development, local blocking security enforcement, secure remote pushing to GitHub Enterprise, and automated **Continuous Integration (CI Gate - G1)** compliance pipelines.
 
 ---
 
@@ -8,12 +8,18 @@ A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-
 
 ```text
 EndtoEndAutomation/
+├── .github/
+│   ├── actions/
+│   │   └── setup-env/action.yml # Reusable Python environment composite action
+│   └── workflows/
+│       └── ci-gate-g1.yml       # Continuous Integration (CI Gate - G1) pipeline
 ├── .githooks/
 │   ├── pre-commit              # Accident prevention & Local Blocking pre-commit hook
 │   └── pre-push                # Clean code & security enforcement pre-push hook
 ├── .vscode/
 │   └── settings.json           # VS Code auto-format, whitespace trimming & venv
 ├── scripts/
+│   ├── compliance-check.sh     # Local Trivy & OSV-Scanner compliance auditor
 │   ├── install-gitleaks.sh     # Local installer for Gitleaks binary
 │   └── remote-push.sh          # Helper script for secure push to GitHub Enterprise
 ├── services/
@@ -29,9 +35,11 @@ EndtoEndAutomation/
 ├── .env.example                # Environment variables template
 ├── .gitleaks.toml              # Gitleaks rule configuration (JWT & credential rules)
 ├── app.py                      # Main Flask application registering service blueprints
+├── instruction.md              # Complete developer manual & pipeline instruction guide
 ├── pyproject.toml              # Ruff linter and code formatter settings
 ├── requirements.txt            # Python dependencies
 ├── test_app.py                 # Application unit tests
+├── test_ci_gate.py             # Automated tests for CI Gate (G1) functions
 ├── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
 └── test_remote_push.py         # Automated tests for pre-push security & Remote Push
 ```
@@ -134,7 +142,7 @@ You can push directly using standard Git or the bundled helper script:
 
 ```bash
 # Using standard git push:
-git push enterprise feature/local-development
+git push -u enterprise feature/local-development
 
 # Or using the remote push helper script:
 ./scripts/remote-push.sh
@@ -142,17 +150,39 @@ git push enterprise feature/local-development
 
 ---
 
+## Continuous Integration (CI Gate - G1)
+
+The **Continuous Integration Gate (G1)** ([`.github/workflows/ci-gate-g1.yml`](.github/workflows/ci-gate-g1.yml)) executes automatically in GitHub Enterprise on Pull Requests targeting `main` and pushes across 7 core functions:
+
+1. **Trigger CI**: Automatically runs on PRs (opened, synchronized, reopened) and pushes to `main` and `feature/**`.
+2. **Checkout**: Securely checks out repository source tree (`actions/checkout@v4`).
+3. **Reusable Environment Setup**: Uses composite action ([`.github/actions/setup-env`](.github/actions/setup-env)) with Python 3.12 and pip cache.
+4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s . -p "test_*.py"`).
+5. **Compliance Check (Trivy / OSV)**:
+   - **Trivy**: Scans filesystem and dependencies for `HIGH` and `CRITICAL` vulnerabilities.
+   - **OSV-Scanner**: Scans `requirements.txt` against open-source vulnerability databases.
+   - Local command: `./scripts/compliance-check.sh`
+6. **Fail and Block**: If any test, linter, or compliance check fails, the gate fails and blocks PR merge into `main`.
+7. **Approve Merge**: When all quality, test, and compliance requirements pass, the gate issues the G1 Approval certificate and marks the PR ready for merge.
+
+---
+
 ## How to Run & Test Locally
 
 ### 1. Run Automated Tests
-Run all unit, security, and pre-push tests:
+Run all unit, security, and CI gate verification tests:
 ```bash
 python3 -m unittest discover -s . -p "test_*.py"
 # or with virtual environment:
 .venv/bin/python -m unittest discover -s . -p "test_*.py"
 ```
 
-### 2. Start Application Locally
+### 2. Run Local Compliance Check (Trivy & OSV)
+```bash
+./scripts/compliance-check.sh
+```
+
+### 3. Start Application Locally
 ```bash
 python3 app.py
 # or with virtual environment:
