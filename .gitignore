@@ -8,3 +8,10 @@ __pycache__/
 .env.local
 .env.*.local
 
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+
