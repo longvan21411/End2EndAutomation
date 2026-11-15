@@ -25,6 +25,11 @@ EndtoEndAutomation/
 │   ├── install-gitleaks.sh     # Local installer for Gitleaks binary
 │   ├── remote-push.sh          # Helper script for secure push to GitHub Enterprise
 │   └── smoke-test.sh           # Post-deployment live API smoke test suite
+├── observability/
+│   ├── __init__.py             # Observability blueprint & app setup
+│   ├── logging.py              # Structured JSON logging formatter
+│   ├── metrics.py              # Prometheus metrics registry & collectors
+│   └── middleware.py           # Correlation ID & request timing middleware
 ├── services/
 │   ├── newt_ai/
 │   │   ├── __init__.py
@@ -47,6 +52,7 @@ EndtoEndAutomation/
 ├── test_cd_gate.py             # Automated tests for CD Gate (G2) deployment & rollback
 ├── test_ci_gate.py             # Automated tests for CI Gate (G1) functions
 ├── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
+├── test_observability.py       # Automated tests for observability & metrics
 └── test_remote_push.py         # Automated tests for pre-push security & Remote Push
 ```
 
@@ -187,10 +193,21 @@ The **Continuous Deployment Gate (G2)** ([`.github/workflows/cd-gate-g2.yml`](.g
 
 ---
 
+## Operations & Observability
+
+The platform provides end-to-end runtime observability across logs, traces, and metrics:
+
+1. **Structured JSON Logging**: Standardized JSON logs emitted to stdout (`timestamp`, `level`, `logger`, `message`, `request_id`, `event`, `method`, `path`, `status_code`, `duration_ms`).
+2. **Request Tracing (`X-Request-ID`)**: Ingests or generates unique UUID correlation IDs per request and propagates them across response headers and log records.
+3. **Prometheus Telemetry (`GET /metrics`)**: Exposes request counters, duration histograms, active request gauges, and business telemetry (`newt_ai_inferences_total`, `finq_analyses_total`).
+4. **Health & Liveness Probes**: Implements Kubernetes-ready probes (`/healthz`, `/livez`, `/readyz`).
+
+---
+
 ## How to Run & Test Locally
 
 ### 1. Run Automated Tests
-Run all 27 unit, security, CI, and CD gate tests:
+Run all 33 unit, security, CI, CD gate, and observability tests:
 ```bash
 python3 -m unittest discover -s . -p "test_*.py"
 # or with virtual environment:
@@ -208,7 +225,19 @@ python3 -m unittest discover -s . -p "test_*.py"
 ./scripts/smoke-test.sh http://127.0.0.1:5000
 ```
 
-### 4. Start Application Locally
+### 4. Inspect Observability & Telemetry Endpoints
+```bash
+# Health & readiness probe:
+curl -s http://127.0.0.1:5000/healthz
+
+# Prometheus metrics exposition:
+curl -s http://127.0.0.1:5000/metrics
+
+# Request tracing with correlation ID:
+curl -i -H "X-Request-ID: test-trace-001" http://127.0.0.1:5000/api/newt-ai/status
+```
+
+### 5. Start Application Locally
 ```bash
 python3 app.py
 # or with virtual environment:

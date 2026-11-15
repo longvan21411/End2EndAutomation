@@ -79,6 +79,27 @@ if ! echo "$ITEMS_RES" | grep -q "Item 1"; then
 fi
 echo "✅ Items API endpoint is healthy."
 
+# 6. Test Observability Endpoints & Correlation Tracing
+echo "🔍 5. Verifying Operations & Observability endpoints..."
+HEALTH_RES=$(curl -s "$BASE_URL/healthz")
+if ! echo "$HEALTH_RES" | grep -q '"status":\s*"healthy"'; then
+    echo "❌ /healthz probe check failed! Output: $HEALTH_RES"
+    exit 1
+fi
+
+METRICS_RES=$(curl -s "$BASE_URL/metrics")
+if ! echo "$METRICS_RES" | grep -q "http_requests_total"; then
+    echo "❌ /metrics exposition check failed! Output: $METRICS_RES"
+    exit 1
+fi
+
+REQ_HEADER=$(curl -s -I "$BASE_URL/" | grep -i "X-Request-ID" || true)
+if [ -z "$REQ_HEADER" ]; then
+    echo "❌ X-Request-ID correlation header missing in response!"
+    exit 1
+fi
+echo "✅ Observability (metrics, health probes, correlation tracing) is healthy."
+
 echo "================================================================================"
 echo "🎉 All Post-Deployment Smoke Tests PASSED successfully!"
 echo "================================================================================"

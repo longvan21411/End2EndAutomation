@@ -15,7 +15,8 @@ Welcome to the **End2EndAutomation Platform**. This instruction manual provides 
 7. [Phase 6: Testing & Quality Verification](#phase-6-testing--quality-verification)
 8. [Phase 7: Continuous Integration (CI Gate - G1)](#phase-7-continuous-integration-ci-gate---g1)
 9. [Phase 8: Continuous Deployment (CD Gate - G2)](#phase-8-continuous-deployment-cd-gate---g2)
-10. [Quick Reference Command Cheat Sheet](#quick-reference-command-cheat-sheet)
+10. [Phase 9: Operations & Observability](#phase-9-operations--observability)
+11. [Quick Reference Command Cheat Sheet](#quick-reference-command-cheat-sheet)
 
 ---
 
@@ -77,6 +78,16 @@ flowchart TD
         F5 --> F6{"Health Check Verification"}
         F6 -- "Smoke Tests Failed" --> F6_Fail["❌ Fail and Rollback (Restore Stable Instance)"]
         F6 -- "Smoke Tests Passed" --> F6_Pass["🎉 Approve Release (Deployment Healthy & Active)"]
+    end
+
+    F6_Pass -->|"Live Production Runtime"| G["5. Operations & Observability"]
+
+    subgraph Observability["Operations & Observability"]
+        G --> G1["Structured JSON Logging (timestamp, request_id, event, level)"]
+        G --> G2["Request Tracing & Correlation (X-Request-ID propagation)"]
+        G --> G3["Prometheus Telemetry (/metrics: latency, requests, business metrics)"]
+        G --> G4["Health & Probes (/healthz, /livez, /readyz)"]
+        G1 & G2 & G3 & G4 --> G_Active["📊 Full System Visibility & Resilient Operations"]
     end
 ```
 
@@ -321,6 +332,7 @@ To discover and run all unit, security, and gate tests:
 | [`test_remote_push.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_remote_push.py) | Pre-push security tests | Pre-push JWT blocking, credential blocking, clean push authorization, credential helper security |
 | [`test_ci_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_ci_gate.py) | CI Gate (G1) validation tests | Workflow structure, reusable composite action, compliance check scripts, G1 function coverage |
 | [`test_cd_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_cd_gate.py) | CD Gate (G2) validation tests | CD workflow YAML, Dockerfile rootless spec, deployment script, smoke test execution |
+| [`test_observability.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_observability.py) | Observability & Telemetry tests | Structured JSON logging, X-Request-ID tracing, Prometheus metrics export, liveness & readiness probes |
 
 ---
 
@@ -427,6 +439,96 @@ When packaging, container security scans, deployment, and all smoke tests succee
 
 ---
 
+## Phase 9: Operations & Observability
+
+Operations and Observability ensures deep runtime visibility, diagnostic capability, and resilience for all platform services in production and staging environments.
+
+### 9.1 Structured JSON Logging
+All application events and HTTP access logs are emitted in standardized JSON format ([`observability/logging.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/observability/logging.py)) to standard output:
+- Fields include:
+  - `timestamp`: ISO 8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS.mmmmmmZ`)
+  - `level`: Log severity (`INFO`, `WARNING`, `ERROR`, `DEBUG`)
+  - `logger`: Logger component name
+  - `message`: Human-readable summary
+  - `request_id`: Tracing correlation identifier
+  - `event`: Specific event type (e.g. `http_request`, `newt_ai_inference`, `finq_analysis`)
+  - `method`, `path`, `status_code`, `duration_ms`, `remote_addr`: HTTP request metadata
+
+Example JSON access log:
+```json
+{
+  "timestamp": "2026-11-15T21:30:00.123456Z",
+  "level": "INFO",
+  "logger": "observability.access",
+  "message": "GET /api/newt-ai/status completed with 200 in 1.45ms",
+  "request_id": "req-9b8c2d1e-4f3a-4e2b-8a1c-7f5b3a2d1e0f",
+  "event": "http_request",
+  "method": "GET",
+  "path": "/api/newt-ai/status",
+  "status_code": 200,
+  "duration_ms": 1.45,
+  "remote_addr": "127.0.0.1"
+}
+```
+
+### 9.2 Request Tracing & Correlation IDs (`X-Request-ID`)
+Correlation middleware ([`observability/middleware.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/observability/middleware.py)) automatically tracks requests across micro-services:
+- **Inbound Tracking**: Reuses existing `X-Request-ID` header if provided by an upstream proxy, client, or gateway.
+- **Auto-Generation**: Generates a cryptographically random UUID prefixed with `req-` if no header is present.
+- **Context Injection**: Binds `request_id` to Flask's thread-local request context (`g.request_id`) for access by any service logger.
+- **Response Header Propagation**: Always injects `X-Request-ID` back into the client HTTP response headers.
+
+### 9.3 Prometheus Metrics & Business Telemetry
+Standardized metrics are exposed in Prometheus format at `GET /metrics` ([`observability/metrics.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/observability/metrics.py)):
+
+#### Platform & Infrastructure Telemetry:
+| Metric Name | Type | Description | Labels |
+|:---|:---|:---|:---|
+| `http_requests_total` | Counter | Total HTTP requests handled | `method`, `endpoint`, `status` |
+| `http_request_duration_seconds` | Histogram | Request latency distribution | `method`, `endpoint` |
+| `http_active_requests` | Gauge | Currently in-flight HTTP requests | None |
+| `app_info` | Gauge | Static service metadata and version | `version`, `name` |
+
+#### Domain Business Telemetry:
+| Metric Name | Type | Description | Labels |
+|:---|:---|:---|:---|
+| `newt_ai_inferences_total` | Counter | Total Newt AI inference executions | `model`, `status` |
+| `finq_analyses_total` | Counter | Total FinQ risk analyses evaluated | `asset`, `status` |
+
+Example scraping:
+```bash
+curl -s http://127.0.0.1:5000/metrics | grep -E "(http_requests_total|newt_ai_inferences|finq_analyses)"
+```
+
+### 9.4 Operational Health & Diagnostic Probes
+The platform provides standard Kubernetes-style and load-balancer probes:
+- `GET /health` / `GET /healthz`: Consolidated health check reporting service status, active registered micro-services, and timestamp.
+- `GET /livez`: Liveness probe indicating if the process is alive and responsive.
+- `GET /readyz`: Readiness probe verifying backend subsystems are ready to accept customer traffic.
+
+Example probe verification:
+```bash
+curl -s http://127.0.0.1:5000/healthz | jq .
+```
+Response:
+```json
+{
+  "status": "healthy",
+  "service": "end2end-automation",
+  "version": "1.0.0",
+  "services": ["newt_ai", "finq", "observability"],
+  "timestamp": "2026-11-15T21:30:00.000000Z"
+}
+```
+
+### 9.5 Automated Smoke Testing & Verification
+Observability endpoints are automatically tested during post-deployment verification via [`scripts/smoke-test.sh`](file:///home/tvv2hc/topics/EndtoEndAutomation/scripts/smoke-test.sh):
+- Validates `/healthz` returns `200 OK` with JSON `"status": "healthy"`.
+- Validates `/metrics` responds with Prometheus metrics format.
+- Validates `X-Request-ID` is generated and echoed on HTTP responses.
+
+---
+
 ## Quick Reference Command Cheat Sheet
 
 ```bash
@@ -458,4 +560,9 @@ git commit -m "feat: description of work"
 # 8. Local Deployment & Smoke Test (CD Gate G2)
 ./scripts/deploy.sh staging 5000
 ./scripts/smoke-test.sh http://127.0.0.1:5000
+
+# 9. Observability & Health Verification
+curl -i http://127.0.0.1:5000/healthz
+curl -s http://127.0.0.1:5000/metrics
+curl -i -H "X-Request-ID: custom-trace-123" http://127.0.0.1:5000/api/newt-ai/status
 ```

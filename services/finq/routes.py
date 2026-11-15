@@ -64,6 +64,16 @@ def analyze():
         ), 400
 
     risk_threshold = config.get("risk_tolerance_threshold", 0.1)
+    recommendation = "PROCEED" if 0.08 <= risk_threshold else "REVIEW"
+
+    # Record observability business metric
+    try:
+        from observability.metrics import FINQ_ANALYSES_TOTAL
+
+        FINQ_ANALYSES_TOTAL.labels(asset=asset.upper(), recommendation=recommendation).inc()
+    except Exception:
+        pass
+
     analysis = {
         "service": "FinQ",
         "asset": asset.upper(),
@@ -71,6 +81,6 @@ def analyze():
         "currency": config.get("default_currency", "USD"),
         "estimated_risk_score": 0.08,
         "risk_acceptable": 0.08 <= risk_threshold,
-        "recommendation": "PROCEED" if 0.08 <= risk_threshold else "REVIEW",
+        "recommendation": recommendation,
     }
     return jsonify(analysis), 200

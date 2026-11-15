@@ -56,9 +56,19 @@ def infer():
         return jsonify({"error": "Field 'prompt' is required"}), 400
 
     config = load_config()
+    model_used = config.get("model", "default")
+
+    # Record observability business metric
+    try:
+        from observability.metrics import NEWT_AI_INFERENCES_TOTAL
+
+        NEWT_AI_INFERENCES_TOTAL.labels(model=model_used).inc()
+    except Exception:
+        pass
+
     result = {
         "service": "Newt AI",
-        "model_used": config.get("model", "default"),
+        "model_used": model_used,
         "temperature": config.get("temperature", 0.7),
         "prompt": prompt,
         "response": f"[Newt AI Response for: '{prompt}']",

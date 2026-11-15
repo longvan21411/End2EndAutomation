@@ -2,10 +2,14 @@ import os
 
 from flask import Flask, jsonify, request
 
+from observability import setup_observability
 from services.finq import finq_bp
 from services.newt_ai import newt_ai_bp
 
 app = Flask(__name__)
+
+# Initialize full Operations & Observability stack
+setup_observability(app)
 
 # Register blueprints for micro-services
 app.register_blueprint(newt_ai_bp)
@@ -35,6 +39,16 @@ def home():
                 "items": {
                     "base_url": "/api/items",
                     "endpoints": ["GET /api/items", "GET /api/items/<id>", "POST /api/items"],
+                },
+                "observability": {
+                    "base_url": "/",
+                    "endpoints": [
+                        "GET /metrics",
+                        "GET /health",
+                        "GET /healthz",
+                        "GET /livez",
+                        "GET /readyz",
+                    ],
                 },
             },
         }
