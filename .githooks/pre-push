@@ -54,10 +54,20 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
         fi
     else
         echo "⚠️  [Pre-Push]: Gitleaks not found. Running fallback secret scanner..."
+        # Fallback Check 1: Active JWT tokens
         if git log -p "$RANGE" | grep -E 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' >/dev/null 2>&1; then
             echo ""
             echo "================================================================================"
             echo "❌ [Pre-Push Security Blocking]: Remote push ABORTED! Active JWT token found."
+            echo "   Sanitize commits before pushing to GitHub Enterprise."
+            echo "================================================================================"
+            exit 1
+        fi
+        # Fallback Check 2: Known tokens, API keys, private keys
+        if git log -p "$RANGE" | grep -E 'ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{24}|-----BEGIN (RSA|EC|DSA|OPENSSH|PRIVATE) KEY-----' >/dev/null 2>&1; then
+            echo ""
+            echo "================================================================================"
+            echo "❌ [Pre-Push Security Blocking]: Remote push ABORTED! Hardcoded credential detected."
             echo "   Sanitize commits before pushing to GitHub Enterprise."
             echo "================================================================================"
             exit 1

@@ -45,6 +45,7 @@ class CDGateTestCase(unittest.TestCase):
         self.assertIn("USER appuser", df)
         self.assertIn("HEALTHCHECK", df)
         self.assertIn("gunicorn", df)
+        self.assertIn("observability", df)
 
     def test_scripts_executable(self):
         """Ensure deployment and smoke test scripts are executable."""

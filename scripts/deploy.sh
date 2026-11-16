@@ -16,30 +16,36 @@ echo "📂 Runtime Directory : $DEPLOY_DIR"
 
 mkdir -p "$DEPLOY_DIR"
 
-# 1. Backup existing active process for rollback
+# 1. Manage existing active process for zero-downtime reload and rollback
+RELOADED=0
 if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE" 2>/dev/null || true)
     if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
         echo "📦 Found active deployment running with PID: $OLD_PID. Backing up for rollback..."
         cp "$PID_FILE" "$BACKUP_PID_FILE"
+        echo "♻️ Reloading active Gunicorn workers gracefully via SIGHUP..."
+        kill -HUP "$OLD_PID"
+        RELOADED=1
     fi
 fi
 
-# 2. Start Application Service using Gunicorn
-PYTHON_BIN=".venv/bin/python"
-GUNICORN_BIN=".venv/bin/gunicorn"
+# 2. Start Application Service using Gunicorn (if not reloaded)
+if [ "$RELOADED" -eq 0 ]; then
+    PYTHON_BIN=".venv/bin/python"
+    GUNICORN_BIN=".venv/bin/gunicorn"
 
-if [ ! -f "$GUNICORN_BIN" ]; then
-    GUNICORN_BIN="gunicorn"
+    if [ ! -f "$GUNICORN_BIN" ]; then
+        GUNICORN_BIN="gunicorn"
+    fi
+
+    echo "⚙️  Starting application with Gunicorn on port $PORT..."
+    "$GUNICORN_BIN" --bind "127.0.0.1:${PORT}" --workers 2 --threads 2 app:app \
+        --daemon --pid "$PID_FILE" --access-logfile "${DEPLOY_DIR}/access.log" --error-logfile "${DEPLOY_DIR}/error.log"
 fi
-
-echo "⚙️  Starting application with Gunicorn on port $PORT..."
-"$GUNICORN_BIN" --bind "127.0.0.1:${PORT}" --workers 2 --threads 2 app:app \
-    --daemon --pid "$PID_FILE" --access-logfile "${DEPLOY_DIR}/access.log" --error-logfile "${DEPLOY_DIR}/error.log"
 
 sleep 1
 NEW_PID=$(cat "$PID_FILE" 2>/dev/null || true)
-echo "✅ New instance started with PID: $NEW_PID"
+echo "✅ Active instance running with PID: $NEW_PID"
 
 # Function for rollback upon failure
 rollback() {

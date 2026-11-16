@@ -486,14 +486,14 @@ Standardized metrics are exposed in Prometheus format at `GET /metrics` ([`obser
 |:---|:---|:---|:---|
 | `http_requests_total` | Counter | Total HTTP requests handled | `method`, `endpoint`, `status` |
 | `http_request_duration_seconds` | Histogram | Request latency distribution | `method`, `endpoint` |
-| `http_active_requests` | Gauge | Currently in-flight HTTP requests | None |
-| `app_info` | Gauge | Static service metadata and version | `version`, `name` |
+| `http_requests_in_progress` | Gauge | Currently in-flight HTTP requests | None |
+| `app_info` | Info | Static service metadata and version | `version`, `service` |
 
 #### Domain Business Telemetry:
 | Metric Name | Type | Description | Labels |
 |:---|:---|:---|:---|
-| `newt_ai_inferences_total` | Counter | Total Newt AI inference executions | `model`, `status` |
-| `finq_analyses_total` | Counter | Total FinQ risk analyses evaluated | `asset`, `status` |
+| `newt_ai_inferences_total` | Counter | Total Newt AI inference executions | `model` |
+| `finq_analyses_total` | Counter | Total FinQ risk analyses evaluated | `asset`, `recommendation` |
 
 Example scraping:
 ```bash
@@ -516,7 +516,18 @@ Response:
   "status": "healthy",
   "service": "end2end-automation",
   "version": "1.0.0",
-  "services": ["newt_ai", "finq", "observability"],
+  "uptime_seconds": 42.15,
+  "services": {
+    "newt_ai": "healthy",
+    "finq": "healthy",
+    "items": "healthy"
+  },
+  "diagnostics": {
+    "pid": 242268,
+    "python_version": "3.12.3",
+    "system": "Linux",
+    "architecture": "x86_64"
+  },
   "timestamp": "2026-11-15T21:30:00.000000Z"
 }
 ```

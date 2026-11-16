@@ -190,6 +190,46 @@ class RemotePushTestCase(unittest.TestCase):
         # Verify the actual secret token value is not hardcoded in git config
         self.assertNotIn("ghp_", helper_val)
 
+    def test_pre_push_fallback_blocks_credentials_without_gitleaks(self):
+        """Ensure fallback regex scanner aborts push when gitleaks is not available."""
+        subprocess.run(
+            ["git", "push", "-u", "enterprise", "feature/remote-test"],
+            cwd=self.local_dir,
+            check=True,
+            capture_output=True,
+        )
+
+        test_cred = "".join(["AKIA", "IOSFODNN7EXAMPLE"])
+        leak_file = os.path.join(self.local_dir, "aws_creds.py")
+        with open(leak_file, "w", encoding="utf-8") as f:
+            f.write(f'AWS_KEY = "{test_cred}"\n')
+        subprocess.run(["git", "add", "aws_creds.py"], cwd=self.local_dir, check=True)
+        subprocess.run(
+            ["git", "commit", "--no-verify", "-m", "Commit with AWS key"],
+            cwd=self.local_dir,
+            check=True,
+            capture_output=True,
+        )
+
+        fake_home = tempfile.mkdtemp()
+        try:
+            env = os.environ.copy()
+            env["PATH"] = "/usr/bin:/bin"
+            env["HOME"] = fake_home
+
+            result = subprocess.run(
+                ["git", "push", "enterprise", "feature/remote-test"],
+                cwd=self.local_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0, "Fallback scanner must abort remote push")
+            output = result.stdout + result.stderr
+            self.assertIn("Pre-Push Security Blocking", output)
+        finally:
+            shutil.rmtree(fake_home)
+
 
 if __name__ == "__main__":
     unittest.main()

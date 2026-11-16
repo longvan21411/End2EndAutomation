@@ -32,6 +32,7 @@ def health_composite():
         jsonify(
             {
                 "status": "healthy",
+                "service": "end2end-automation",
                 "timestamp": datetime.now(UTC).isoformat(),
                 "uptime_seconds": uptime,
                 "version": "1.0.0",

@@ -29,12 +29,13 @@ COPY --from=builder /root/.local /home/appuser/.local
 # Copy application source code
 COPY --chown=appuser:appgroup app.py ./
 COPY --chown=appuser:appgroup services/ ./services/
+COPY --chown=appuser:appgroup observability/ ./observability/
 
 USER appuser
 
 EXPOSE 5000
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/newt-ai/status', timeout=3)" || exit 1
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:5000/healthz', timeout=3)" || exit 1
 
 CMD ["gunicorn", "--bind", "0.0.0.0:5000", "--workers", "2", "--threads", "2", "app:app"]
