@@ -45,6 +45,7 @@ EndtoEndAutomation/
 ├── .gitleaks.toml              # Gitleaks rule configuration (JWT & credential rules)
 ├── Dockerfile                  # Multi-stage rootless production container build
 ├── app.py                      # Main Flask application registering service blueprints
+├── CHECKLIST.md                # Step-by-step developer startup & workflow checklist
 ├── instruction.md              # Complete developer manual & pipeline instruction guide
 ├── pyproject.toml              # Ruff linter and code formatter settings
 ├── requirements.txt            # Python dependencies
