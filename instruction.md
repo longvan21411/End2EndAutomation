@@ -543,7 +543,10 @@ Observability endpoints are automatically tested during post-deployment verifica
 ## Quick Reference Command Cheat Sheet
 
 ```bash
-# 1. Setup & Environment
+# 0. One-Command Developer Startup (Executes full checklist & activates .venv)
+source ./dev.sh
+
+# 1. Setup & Environment (Manual)
 source .venv/bin/activate
 git config core.hooksPath .githooks
 ./scripts/install-gitleaks.sh

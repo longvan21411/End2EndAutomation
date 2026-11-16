@@ -4,7 +4,27 @@ A step-by-step checklist to follow whenever opening the **End2EndAutomation Plat
 
 ---
 
-## 📋 Checklist
+## ⚡ Quick Start: Automated Checklist Execution
+
+You can automate all checks and setup with a single command:
+
+```bash
+# Option A (Recommended): Execute all checks and keep .venv activated in your shell:
+source ./dev.sh
+
+# Option B: Run all checklist checks and tests in subshell:
+./dev.sh
+
+# Option C: Run checklist verification and immediately launch the application:
+./dev.sh --start
+
+# Option D: Run checklist verification and execute staging CD deployment & smoke tests:
+./dev.sh --deploy
+```
+
+---
+
+## 📋 Manual Step-by-Step Checklist
 
 - [ ] **1. Open Project & Activate Virtual Environment**
   ```bash

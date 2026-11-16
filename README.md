@@ -22,6 +22,7 @@ EndtoEndAutomation/
 ├── scripts/
 │   ├── compliance-check.sh     # Local Trivy & OSV-Scanner compliance auditor
 │   ├── deploy.sh               # Local & automated deployment orchestrator with rollback
+│   ├── dev-setup.sh            # All-in-one developer startup & checklist verification script
 │   ├── install-gitleaks.sh     # Local installer for Gitleaks binary
 │   ├── remote-push.sh          # Helper script for secure push to GitHub Enterprise
 │   └── smoke-test.sh           # Post-deployment live API smoke test suite
@@ -46,6 +47,7 @@ EndtoEndAutomation/
 ├── Dockerfile                  # Multi-stage rootless production container build
 ├── app.py                      # Main Flask application registering service blueprints
 ├── CHECKLIST.md                # Step-by-step developer startup & workflow checklist
+├── dev.sh                      # Developer startup launcher (automates all checklist steps)
 ├── instruction.md              # Complete developer manual & pipeline instruction guide
 ├── pyproject.toml              # Ruff linter and code formatter settings
 ├── requirements.txt            # Python dependencies
