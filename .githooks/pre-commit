@@ -113,7 +113,7 @@ fi
 # 5. Run Automated Unit & Security Tests
 # ==============================================================================
 echo "🧪 Running automated tests..."
-$PYTHON_BIN -m unittest discover -s . -p "test_*.py"
+$PYTHON_BIN -m unittest discover -s tests -p "test_*.py"
 
 echo "✅ All pre-commit checks and local blocking validations passed successfully!"
 exit 0

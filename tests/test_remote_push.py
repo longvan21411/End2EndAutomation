@@ -8,7 +8,7 @@ import unittest
 class RemotePushTestCase(unittest.TestCase):
     def setUp(self):
         self.temp_root = tempfile.mkdtemp()
-        self.repo_root = os.path.abspath(os.path.dirname(__file__))
+        self.repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
         # 1. Create a bare remote repo simulating remote repository
         self.remote_dir = os.path.join(self.temp_root, "remote.git")
@@ -69,7 +69,8 @@ class RemotePushTestCase(unittest.TestCase):
         dummy_file = os.path.join(self.local_dir, "init.txt")
         with open(dummy_file, "w", encoding="utf-8") as f:
             f.write("Initial clean file\n")
-        dummy_test = os.path.join(self.local_dir, "test_dummy.py")
+        os.mkdir(os.path.join(self.local_dir, "tests"))
+        dummy_test = os.path.join(self.local_dir, "tests", "test_dummy.py")
         with open(dummy_test, "w", encoding="utf-8") as f:
             f.write(
                 "import unittest\n\nclass DummyTest(unittest.TestCase):\n"

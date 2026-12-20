@@ -9,5 +9,5 @@ __pycache__
 .env.*
 .ruff_cache
 .pytest_cache
-test_*.py
+tests/
 scratch/

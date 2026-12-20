@@ -51,12 +51,14 @@ EndtoEndAutomation/
 ├── instruction.md              # Complete developer manual & pipeline instruction guide
 ├── pyproject.toml              # Ruff linter and code formatter settings
 ├── requirements.txt            # Python dependencies
-├── test_app.py                 # Application unit tests
-├── test_cd_gate.py             # Automated tests for CD Gate (G2) deployment & rollback
-├── test_ci_gate.py             # Automated tests for CI Gate (G1) functions
-├── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
-├── test_observability.py       # Automated tests for observability & metrics
-└── test_remote_push.py         # Automated tests for pre-push security & Remote Push
+└── tests/                      # Automated test suite
+    ├── __init__.py
+    ├── test_app.py                 # Application unit tests
+    ├── test_cd_gate.py             # Automated tests for CD Gate (G2) deployment & rollback
+    ├── test_ci_gate.py             # Automated tests for CI Gate (G1) functions
+    ├── test_local_blocking.py      # Automated tests for Local Blocking & sanitization
+    ├── test_observability.py       # Automated tests for observability & metrics
+    └── test_remote_push.py         # Automated tests for pre-push security & Remote Push
 ```
 
 ---
@@ -172,7 +174,7 @@ The **Continuous Integration Gate (G1)** ([`.github/workflows/ci-gate-g1.yml`](.
 1. **Trigger CI**: Automatically runs on PRs (opened, synchronized, reopened) and pushes to `main` and `feature/**`.
 2. **Checkout**: Securely checks out repository source tree (`actions/checkout@v4`).
 3. **Reusable Environment Setup**: Uses composite action ([`.github/actions/setup-env`](.github/actions/setup-env)) with Python 3.12 and pip cache.
-4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s . -p "test_*.py"`).
+4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s tests -p "test_*.py"`).
 5. **Compliance Check (Trivy / OSV)**:
    - **Trivy**: Scans filesystem and dependencies for `HIGH` and `CRITICAL` vulnerabilities.
    - **OSV-Scanner**: Scans `requirements.txt` against open-source vulnerability databases.
@@ -212,9 +214,9 @@ The platform provides end-to-end runtime observability across logs, traces, and 
 ### 1. Run Automated Tests
 Run all 33 unit, security, CI, CD gate, and observability tests:
 ```bash
-python3 -m unittest discover -s . -p "test_*.py"
+python3 -m unittest discover -s tests -p "test_*.py"
 # or with virtual environment:
-.venv/bin/python -m unittest discover -s . -p "test_*.py"
+.venv/bin/python -m unittest discover -s tests -p "test_*.py"
 ```
 
 ### 2. Run Local Compliance Check (Trivy & OSV)

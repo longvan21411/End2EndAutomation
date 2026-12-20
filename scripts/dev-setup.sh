@@ -164,7 +164,7 @@ if [ "$ACTION" = "--test" ]; then
     ruff format --check .
     echo ""
     echo "🧪 Running Automated Test Suite..."
-    python -m unittest discover -s . -p "test_*.py"
+    python -m unittest discover -s tests -p "test_*.py"
     echo ""
     echo "🎉 Tests completed successfully!"
     exit_script 0
@@ -189,7 +189,7 @@ fi
 # ------------------------------------------------------------------------------
 echo ""
 echo "🧪 [7/8] Executing Automated Test Suite (34 Unit, Gate & Security Tests)..."
-if python -m unittest discover -s . -p "test_*.py"; then
+if python -m unittest discover -s tests -p "test_*.py"; then
     echo "✅ All automated unit, gate, and security tests PASSED (34/34)."
 else
     echo "❌ Automated tests FAILED! Please resolve failures before committing."
@@ -265,7 +265,7 @@ echo "   8. Observability & Health  : VERIFIED (/healthz, /metrics)"
 echo "================================================================================"
 echo "💡 Useful Workflow Commands:"
 echo "   • Start dev server       : python app.py"
-echo "   • Run tests              : python -m unittest discover -s . -p 'test_*.py'"
+echo "   • Run tests              : python -m unittest discover -s tests -p 'test_*.py'"
 echo "   • Format & lint code     : ruff check --fix . && ruff format ."
 echo "   • Deploy locally         : ./scripts/deploy.sh staging 5000"
 echo "   • Commit code            : git add <files> && git commit -m 'feat: ...'"

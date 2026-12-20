@@ -6,7 +6,7 @@ import unittest
 
 class CDGateTestCase(unittest.TestCase):
     def setUp(self):
-        self.repo_root = os.path.abspath(os.path.dirname(__file__))
+        self.repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.workflow_path = os.path.join(self.repo_root, ".github", "workflows", "cd-gate-g2.yml")
         self.dockerfile_path = os.path.join(self.repo_root, "Dockerfile")
         self.dockerignore_path = os.path.join(self.repo_root, ".dockerignore")

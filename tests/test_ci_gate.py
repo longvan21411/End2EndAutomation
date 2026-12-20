@@ -5,7 +5,7 @@ import unittest
 
 class CIGateTestCase(unittest.TestCase):
     def setUp(self):
-        self.repo_root = os.path.abspath(os.path.dirname(__file__))
+        self.repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         self.workflow_path = os.path.join(self.repo_root, ".github", "workflows", "ci-gate-g1.yml")
         self.action_path = os.path.join(
             self.repo_root, ".github", "actions", "setup-env", "action.yml"
@@ -85,7 +85,7 @@ class CIGateTestCase(unittest.TestCase):
         self.assertIn("./.github/actions/setup-env", workflow)
 
         # 4. Unit Tests
-        self.assertIn('python -m unittest discover -s . -p "test_*.py"', workflow)
+        self.assertIn('python -m unittest discover -s tests -p "test_*.py"', workflow)
 
         # 5. Compliance Check (Trivy / OSV)
         self.assertIn("aquasecurity/trivy-action", workflow)

@@ -7,11 +7,11 @@ useDefault = true
 description = "Global allowlists for safe files, examples, and security test suites"
 paths = [
     '''^\.env\.example$''',
-    '''^test_local_blocking\.py$''',
-    '''^test_remote_push\.py$''',
-    '''^test_ci_gate\.py$''',
-    '''^test_cd_gate\.py$''',
-    '''^test_observability\.py$''',
+    '''^tests/test_local_blocking\.py$''',
+    '''^tests/test_remote_push\.py$''',
+    '''^tests/test_ci_gate\.py$''',
+    '''^tests/test_cd_gate\.py$''',
+    '''^tests/test_observability\.py$''',
     '''^instruction\.md$''',
     '''^CHECKLIST\.md$''',
     '''^dev\.sh$''',

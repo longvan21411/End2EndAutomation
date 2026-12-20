@@ -1,5 +1,7 @@
 # End2EndAutomation Platform — Developer Instructions & Pipeline Guide
 
+Use the [nine workflow prompts](bmf-ai-agents/lessons/README.md) to work through individual phases with a coding assistant.
+
 Welcome to the **End2EndAutomation Platform**. This instruction manual provides a comprehensive, step-by-step operational guide for developers to set up their local environment, develop micro-services, enforce code quality, pass local security blocking gates, securely push clean code to **GitHub Enterprise**, satisfy the **Continuous Integration (CI Gate - G1)** automated verification gate, and deploy safely through **Continuous Deployment (CD Gate - G2)**.
 
 ---
@@ -321,18 +323,18 @@ Always verify your changes by executing the test suite locally.
 ### 6.1 Run All Tests
 To discover and run all unit, security, and gate tests:
 ```bash
-.venv/bin/python -m unittest discover -s . -p "test_*.py"
+.venv/bin/python -m unittest discover -s tests -p "test_*.py"
 ```
 
 ### 6.2 Test Suite Breakdown
 | Test File | Description | Focus Areas |
 |:---|:---|:---|
-| [`test_app.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_app.py) | Application API tests | REST endpoints, Newt AI inference, FinQ risk evaluation |
-| [`test_local_blocking.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_local_blocking.py) | Pre-commit security tests | Active JWT blocking, credential blocking, sanitization workflow, `.env` file protection |
-| [`test_remote_push.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_remote_push.py) | Pre-push security tests | Pre-push JWT blocking, credential blocking, clean push authorization, credential helper security |
-| [`test_ci_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_ci_gate.py) | CI Gate (G1) validation tests | Workflow structure, reusable composite action, compliance check scripts, G1 function coverage |
-| [`test_cd_gate.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_cd_gate.py) | CD Gate (G2) validation tests | CD workflow YAML, Dockerfile rootless spec, deployment script, smoke test execution |
-| [`test_observability.py`](file:///home/tvv2hc/topics/EndtoEndAutomation/test_observability.py) | Observability & Telemetry tests | Structured JSON logging, X-Request-ID tracing, Prometheus metrics export, liveness & readiness probes |
+| [`test_app.py`](tests/test_app.py) | Application API tests | REST endpoints, Newt AI inference, FinQ risk evaluation |
+| [`test_local_blocking.py`](tests/test_local_blocking.py) | Pre-commit security tests | Active JWT blocking, credential blocking, sanitization workflow, `.env` file protection |
+| [`test_remote_push.py`](tests/test_remote_push.py) | Pre-push security tests | Pre-push JWT blocking, credential blocking, clean push authorization, credential helper security |
+| [`test_ci_gate.py`](tests/test_ci_gate.py) | CI Gate (G1) validation tests | Workflow structure, reusable composite action, compliance check scripts, G1 function coverage |
+| [`test_cd_gate.py`](tests/test_cd_gate.py) | CD Gate (G2) validation tests | CD workflow YAML, Dockerfile rootless spec, deployment script, smoke test execution |
+| [`test_observability.py`](tests/test_observability.py) | Observability & Telemetry tests | Structured JSON logging, X-Request-ID tracing, Prometheus metrics export, liveness & readiness probes |
 
 ---
 
@@ -343,7 +345,7 @@ The **Continuous Integration Gate (G1)** acts as the automated quality and secur
 1. **Trigger CI**: Automatically runs on PRs (opened, synchronized, reopened) targeting `main` and pushes to `main` and `feature/**`.
 2. **Checkout**: Securely checks out repository source tree (`actions/checkout@v4`).
 3. **Reusable Environment Setup**: Uses composite action ([`.github/actions/setup-env`](file:///home/tvv2hc/topics/EndtoEndAutomation/.github/actions/setup-env)) with Python 3.12 and pip cache.
-4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s . -p "test_*.py"`).
+4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s tests -p "test_*.py"`).
 5. **Compliance Check (Trivy / OSV)**:
    - **Trivy**: Scans filesystem and dependencies for `HIGH` and `CRITICAL` vulnerabilities.
    - **OSV-Scanner**: Scans `requirements.txt` against open-source vulnerability databases.
@@ -562,7 +564,7 @@ git checkout -b feature/<feature-name>
 ./scripts/compliance-check.sh
 
 # 5. Automated Tests (Unit, Security, CI Gate & CD Gate)
-.venv/bin/python -m unittest discover -s . -p "test_*.py"
+.venv/bin/python -m unittest discover -s tests -p "test_*.py"
 
 # 6. Local Commit (triggers pre-commit Local Blocking)
 git add <files>

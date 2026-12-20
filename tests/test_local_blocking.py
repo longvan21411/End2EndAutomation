@@ -8,7 +8,8 @@ import unittest
 class LocalBlockingTestCase(unittest.TestCase):
     def setUp(self):
         self.test_dir = tempfile.mkdtemp()
-        self.repo_root = os.path.abspath(os.path.dirname(__file__))
+        os.mkdir(os.path.join(self.test_dir, "tests"))
+        self.repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
         # Initialize test git repository
         subprocess.run(["git", "init"], cwd=self.test_dir, check=True, capture_output=True)
@@ -139,12 +140,12 @@ class LocalBlockingTestCase(unittest.TestCase):
         subprocess.run(["git", "add", "service.py"], cwd=self.test_dir, check=True)
 
         # Step 3: Minimal test_dummy.py so unit tests in pre-commit pass in isolated repo
-        with open(os.path.join(self.test_dir, "test_dummy.py"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.test_dir, "tests/test_dummy.py"), "w", encoding="utf-8") as f:
             f.write(
                 "import unittest\n\nclass DummyTest(unittest.TestCase):\n"
                 "    def test_ok(self):\n        self.assertTrue(True)\n"
             )
-        subprocess.run(["git", "add", "test_dummy.py"], cwd=self.test_dir, check=True)
+        subprocess.run(["git", "add", "tests/test_dummy.py"], cwd=self.test_dir, check=True)
 
         res_sanitized = subprocess.run(
             ["git", "commit", "-m", "Commit sanitized service"],
@@ -218,13 +219,13 @@ class LocalBlockingTestCase(unittest.TestCase):
         example_path = os.path.join(self.test_dir, ".env.example")
         with open(example_path, "w", encoding="utf-8") as f:
             f.write("SECRET_KEY=your-secret-here\n")
-        with open(os.path.join(self.test_dir, "test_dummy.py"), "w", encoding="utf-8") as f:
+        with open(os.path.join(self.test_dir, "tests/test_dummy.py"), "w", encoding="utf-8") as f:
             f.write(
                 "import unittest\n\nclass DummyTest(unittest.TestCase):\n"
                 "    def test_ok(self):\n        self.assertTrue(True)\n"
             )
         subprocess.run(
-            ["git", "add", ".env.example", "test_dummy.py"], cwd=self.test_dir, check=True
+            ["git", "add", ".env.example", "tests/test_dummy.py"], cwd=self.test_dir, check=True
         )
 
         res_example = subprocess.run(

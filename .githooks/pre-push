@@ -90,7 +90,7 @@ fi
 
 # 3. Test Suite Gate
 echo "🧪 [Pre-Push]: Running automated test suite..."
-$PYTHON_BIN -m unittest discover -s . -p "test_*.py"
+$PYTHON_BIN -m unittest discover -s tests -p "test_*.py"
 
 echo "✅ [Pre-Push]: Clean code verified! Proceeding with remote push."
 exit 0
