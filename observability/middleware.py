@@ -1,4 +1,5 @@
 import logging
+import re
 import time
 import uuid
 
@@ -20,11 +21,15 @@ def init_middleware(app):
     def before_request_hook():
         # 1. Resolve or generate correlation request ID
         request_id = request.headers.get("X-Request-ID")
-        if not request_id:
+        if (
+            request.blueprint == "ai_agent"
+            or not request_id
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", request_id)
+        ):
             request_id = f"req-{uuid.uuid4().hex[:16]}"
 
         g.request_id = request_id
-        g.start_time = time.time()
+        g.start_time = time.monotonic()
 
         # 2. Track active request gauge
         HTTP_ACTIVE_REQUESTS.inc()
@@ -37,25 +42,31 @@ def init_middleware(app):
 
         # 2. Calculate duration
         start_time = getattr(g, "start_time", None)
-        duration_sec = (time.time() - start_time) if start_time else 0.0
+        duration_sec = (time.monotonic() - start_time) if start_time else 0.0
 
         # Decrement active requests
         HTTP_ACTIVE_REQUESTS.dec()
 
         # 3. Normalize endpoint name for metric labeling
-        endpoint = request.endpoint or request.path
+        endpoint = request.endpoint or "unmatched"
+        path = request.url_rule.rule if request.url_rule else "unmatched"
+        method = (
+            request.method
+            if request.method in {"GET", "POST", "DELETE", "PUT", "PATCH", "HEAD", "OPTIONS"}
+            else "OTHER"
+        )
         status_code = str(response.status_code)
 
         # 4. Record Prometheus metrics (skip /metrics itself to avoid recursion)
         if request.path != "/metrics":
             HTTP_REQUESTS_TOTAL.labels(
-                method=request.method,
+                method=method,
                 endpoint=endpoint,
                 status=status_code,
             ).inc()
 
             HTTP_REQUEST_DURATION_SECONDS.labels(
-                method=request.method,
+                method=method,
                 endpoint=endpoint,
             ).observe(duration_sec)
 
@@ -63,8 +74,8 @@ def init_middleware(app):
         extra = {
             "extra_fields": {
                 "event": "http_request",
-                "method": request.method,
-                "path": request.path,
+                "method": method,
+                "path": path,
                 "status_code": response.status_code,
                 "duration_ms": round(duration_sec * 1000, 2),
                 "remote_addr": request.remote_addr,
@@ -72,7 +83,7 @@ def init_middleware(app):
         }
         ms = round(duration_sec * 1000, 2)
         logger.info(
-            f"{request.method} {request.path} {response.status_code} ({ms}ms)",
+            f"{method} {path} {response.status_code} ({ms}ms)",
             extra=extra,
         )
 

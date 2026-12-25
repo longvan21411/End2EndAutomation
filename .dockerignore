@@ -11,3 +11,10 @@ __pycache__
 .pytest_cache
 tests/
 scratch/
+
+.ai-originals/
+
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/

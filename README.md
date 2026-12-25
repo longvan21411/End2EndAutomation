@@ -4,6 +4,8 @@ A modular RESTful automation platform containing **Newt AI** and **FinQ** micro-
 
 ---
 
+Open the [BMF Agent web workspace](bmf-ai-agents/docs/WEB.md) at `/ai/` for chat, document search and workflow approvals. See [AI operations](bmf-ai-agents/docs/OPERATIONS.md) and [acceptance results](bmf-ai-agents/docs/ACCEPTANCE_TEST_REPORT.md) before deployment.
+
 ## Architecture & Project Structure
 
 ```text

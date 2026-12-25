@@ -1,10 +1,14 @@
+import os
+
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
+    CollectorRegistry,
     Counter,
     Gauge,
     Histogram,
     Info,
     generate_latest,
+    multiprocess,
 )
 
 # Application metadata info
@@ -28,6 +32,7 @@ HTTP_REQUEST_DURATION_SECONDS = Histogram(
 HTTP_ACTIVE_REQUESTS = Gauge(
     "http_requests_in_progress",
     "Current number of concurrent active HTTP requests",
+    multiprocess_mode="livesum",
 )
 
 # Microservice business metrics
@@ -46,4 +51,11 @@ FINQ_ANALYSES_TOTAL = Counter(
 
 def metrics_endpoint_response():
     """Generates Prometheus text format response for /metrics endpoint."""
-    return generate_latest(), 200, {"Content-Type": CONTENT_TYPE_LATEST}
+    if os.getenv("PROMETHEUS_MULTIPROC_DIR"):
+        registry = CollectorRegistry()
+        multiprocess.MultiProcessCollector(registry)
+        registry.register(APP_INFO)
+        content = generate_latest(registry)
+    else:
+        content = generate_latest()
+    return content, 200, {"Content-Type": CONTENT_TYPE_LATEST}

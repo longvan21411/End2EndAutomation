@@ -49,4 +49,6 @@ def configure_logging(level=logging.INFO):
 
     # Silence noisy werkzeug logs in debug mode
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
+    for name in ("httpx", "httpx2", "httpcore", "httpcore2"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     return root_logger

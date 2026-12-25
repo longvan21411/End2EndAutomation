@@ -1,0 +1,183 @@
+import psycopg
+from psycopg.types.json import Jsonb
+
+from ..rag.embeddings import Chroma
+from ..rag.ingest import Unavailable, digest, original, split
+from .chat import lock
+
+FIELDS = "document_id,source,scope,revision,status,error,chunk_count,updated_at"
+ACCESS = "(owner_id=%s OR (scope='repository' AND %s)) AND status!='deleting'"
+
+
+class MissingDocument(Exception):
+    pass
+
+
+def revision_key(row, revision):
+    return f"{row['scope']}:{row['document_id']}:{revision}"
+
+
+def listing(db, owner, repo, cursor, limit):
+    return db.execute(
+        f"""SELECT {FIELDS} FROM ai_documents WHERE {ACCESS}
+        AND (%s::uuid IS NULL OR (updated_at,document_id)<(
+        SELECT updated_at,document_id FROM ai_documents WHERE {ACCESS} AND document_id=%s))
+        ORDER BY updated_at DESC,document_id DESC LIMIT %s""",
+        (owner, repo, cursor, owner, repo, cursor, limit),
+    ).fetchall()
+
+
+def detail(db, owner, repo, did):
+    row = db.execute(
+        f"SELECT {FIELDS} FROM ai_documents WHERE {ACCESS} AND document_id=%s", (owner, repo, did)
+    ).fetchone()
+    if not row:
+        raise MissingDocument
+    return row
+
+
+def owned_document(db, owner, did):
+    row = db.execute(
+        """SELECT * FROM ai_documents WHERE document_id=%s
+                   AND owner_id IS NOT DISTINCT FROM %s""",
+        (did, owner),
+    ).fetchone()
+    if not row:
+        raise MissingDocument
+    return row
+
+
+def queue(db, did, revision):
+    db.execute(
+        "INSERT INTO ai_revision_cleanup VALUES (%s,%s) ON CONFLICT DO NOTHING", (did, revision)
+    )
+
+
+def cleanup(db, options, row):
+    did = row["document_id"]
+    jobs = db.execute(
+        "SELECT revision FROM ai_revision_cleanup WHERE document_id=%s", (did,)
+    ).fetchall()
+    for job in jobs:
+        revision = job["revision"]
+        try:
+            Chroma(options, row["scope"]).remove(revision_key(row, revision))
+            original(options, did, revision).unlink(missing_ok=True)
+        except (Unavailable, OSError):
+            return False
+        db.execute(
+            "DELETE FROM ai_revision_cleanup WHERE document_id=%s AND revision=%s", (did, revision)
+        )
+    if row["status"] == "deleting":
+        db.execute("DELETE FROM ai_documents WHERE document_id=%s", (did,))
+    return True
+
+
+def remove(db, options, owner, did):
+    lock(db, f"documents:{owner}")
+    row = owned_document(db, owner, did)
+    with db.transaction():
+        if row["revision"]:
+            queue(db, did, row["revision"])
+        db.execute("UPDATE ai_documents SET status='deleting' WHERE document_id=%s", (did,))
+    row["status"] = "deleting"
+    return cleanup(db, options, row)
+
+
+def index(db, options, owner, source, data, *, force=False):
+    # Serialize writes in this owner's namespace, including duplicate checks.
+    lock(db, f"documents:{owner}")
+    scope = "repository" if owner is None else "knowledge"
+    if source.lower().endswith(".pdf") != data.startswith(b"%PDF-"):
+        from ..rag.ingest import InvalidDocument
+
+        raise InvalidDocument
+    checksum = digest(data)
+    row = db.execute(
+        """SELECT * FROM ai_documents WHERE owner_id IS NOT DISTINCT FROM %s
+                    AND source=%s""",
+        (owner, source),
+    ).fetchone()
+    if row and row["status"] == "deleting":
+        if not cleanup(db, options, row):
+            raise Unavailable
+        row = None
+    if not force:
+        duplicate = db.execute(
+            f"""SELECT {FIELDS} FROM ai_documents
+            WHERE owner_id IS NOT DISTINCT FROM %s AND content_hash=%s
+            AND (owner_id IS NOT NULL OR source=%s) AND revision>0 AND status!='deleting'""",
+            (owner, checksum, source),
+        ).fetchone()
+        if duplicate:
+            return duplicate, 200
+    chunks = split(source, data, options)
+    with db.transaction():
+        if row is None:
+            row = db.execute(
+                """INSERT INTO ai_documents(owner_id,scope,source,content_hash,status)
+                VALUES (%s,%s,%s,%s,'indexing') RETURNING *""",
+                (owner, scope, source, checksum),
+            ).fetchone()
+        did = row["document_id"]
+        rev = row["last_revision"] + 1
+        db.execute(
+            """UPDATE ai_documents SET last_revision=%s,
+                    content_hash=CASE WHEN revision=0 THEN %s ELSE content_hash END,
+                    status='indexing',
+                    updated_at=now(),error=NULL WHERE document_id=%s""",
+            (rev, checksum, did),
+        )
+        queue(db, did, rev)
+    key = revision_key(row, rev)
+    vectors = [(f"{key}:{i}", text) for i, (text, _) in enumerate(chunks)]
+    try:
+        options.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with original(options, did, rev).open("xb") as f:
+            f.write(data)
+        Chroma(options, scope).write(key, vectors)
+        with db.transaction():
+            db.execute("DELETE FROM ai_chunks WHERE document_id=%s", (did,))
+            with db.cursor() as cur:
+                cur.executemany(
+                    "INSERT INTO ai_chunks VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    [
+                        (did, rev, i, vectors[i][0], text, Jsonb(locator), options.version)
+                        for i, (text, locator) in enumerate(chunks)
+                    ],
+                )
+            db.execute(
+                "DELETE FROM ai_revision_cleanup WHERE document_id=%s AND revision=%s", (did, rev)
+            )
+            if row["revision"]:
+                queue(db, did, row["revision"])
+            result = db.execute(
+                f"""UPDATE ai_documents SET status='ready',revision=%s,
+                content_hash=%s,chunk_count=%s,updated_at=now() WHERE document_id=%s
+                RETURNING {FIELDS}""",
+                (rev, checksum, len(chunks), did),
+            ).fetchone()
+    except (Unavailable, OSError, psycopg.Error) as exc:
+        db.execute(
+            """UPDATE ai_documents SET status='failed',error='Indexing failed'
+                   WHERE document_id=%s""",
+            (did,),
+        )
+        raise Unavailable from exc
+    cleanup(db, options, result)
+    return result, 201 if rev == 1 else 200
+
+
+def reindex(db, options, owner, did):
+    lock(db, f"documents:{owner}")
+    row = owned_document(db, owner, did)
+    if row["status"] == "deleting":
+        raise MissingDocument
+    revision = row["revision"] or row["last_revision"]
+    try:
+        data = original(options, did, revision).read_bytes()
+    except OSError as exc:
+        raise Unavailable from exc
+    if digest(data) != row["content_hash"]:
+        raise Unavailable
+    return index(db, options, owner, row["source"], data, force=True)[0]

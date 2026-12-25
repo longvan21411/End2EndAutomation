@@ -101,6 +101,12 @@ fi
 echo "✅ Observability (metrics, health probes, correlation tracing) is healthy."
 
 echo "================================================================================"
+if [[ ${REQUIRE_AI_WEB:-0} == 1 ]]; then
+    curl -fsS --max-time 10 "$BASE_URL/ai/" | grep -q '/ai/assets/'
+    code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$BASE_URL/api/ai-agent/sessions")
+    [[ $code == 401 || $code == 503 ]] || exit 1
+    echo "AI workspace and anonymous session protection passed."
+fi
 echo "🎉 All Post-Deployment Smoke Tests PASSED successfully!"
 echo "================================================================================"
 exit 0

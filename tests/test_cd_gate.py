@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 import time
 import unittest
 
@@ -57,7 +58,9 @@ class CDGateTestCase(unittest.TestCase):
         test_port = 5058
         proc = subprocess.Popen(
             [
-                ".venv/bin/gunicorn",
+                sys.executable,
+                "-m",
+                "gunicorn",
                 "--bind",
                 f"127.0.0.1:{test_port}",
                 "app:app",

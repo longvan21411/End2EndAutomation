@@ -1,4 +1,11 @@
 # Multi-stage secure rootless Dockerfile for End2EndAutomation Platform
+FROM node:24-slim AS frontend
+WORKDIR /web
+COPY web/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run build
+
 FROM python:3.12-slim AS builder
 
 WORKDIR /app
@@ -7,7 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+# Exclude notebook and development tools from the runtime.
+RUN grep -Ev '^(notebook|nbconvert|ruff)==' requirements.txt > runtime.txt && \
+    pip install --no-cache-dir --user -r runtime.txt
 
 # Final production stage
 FROM python:3.12-slim AS runner
@@ -27,9 +36,15 @@ RUN groupadd -g 10001 appgroup && \
 COPY --from=builder /root/.local /home/appuser/.local
 
 # Copy application source code
-COPY --chown=appuser:appgroup app.py ./
+COPY --chown=appuser:appgroup app.py gunicorn.conf.py ./
+COPY --from=frontend /web/dist/ ./web/dist/
 COPY --chown=appuser:appgroup services/ ./services/
 COPY --chown=appuser:appgroup observability/ ./observability/
+
+COPY --chown=appuser:appgroup README.md CHECKLIST.md ./
+COPY --chown=appuser:appgroup bmf-ai-agents/docs/API_DESIGN.md ./bmf-ai-agents/docs/
+COPY --chown=appuser:appgroup bmf-ai-agents/mcp_demo/server.py ./bmf-ai-agents/mcp_demo/
+RUN install -d -o appuser -g appgroup -m 0700 /app/.ai-originals /home/appuser/.cache/chroma
 
 USER appuser
 

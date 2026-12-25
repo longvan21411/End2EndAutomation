@@ -1,0 +1,25 @@
+name: Build and test the AI workspace
+description: Build locked web assets and the API, then verify recovery without BMF
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '24'
+        cache: npm
+        cache-dependency-path: web/package-lock.json
+    - name: Check frontend dependencies and compile
+      shell: bash
+      working-directory: web
+      run: |
+        npm ci
+        npm audit --audit-level=high
+        npx --no-install prettier --check src tests *.ts index.html tsconfig.json
+        npm run build
+    - name: Build API and smoke test a restored stack
+      shell: bash
+      env:
+        PYTHON: python
+      run: |
+        docker build -t bmf-acceptance .
+        scripts/check-ai-release.sh bmf-acceptance

@@ -1,9 +1,11 @@
 import os
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 
 from observability import setup_observability
+from services.ai_agent import ai_agent_bp
 from services.finq import finq_bp
+from services.items import find_item, items
 from services.newt_ai import newt_ai_bp
 
 app = Flask(__name__)
@@ -14,12 +16,21 @@ setup_observability(app)
 # Register blueprints for micro-services
 app.register_blueprint(newt_ai_bp)
 app.register_blueprint(finq_bp)
+app.register_blueprint(ai_agent_bp)
 
-# In-memory storage for items
-items = [
-    {"id": 1, "name": "Item 1", "description": "This is item 1"},
-    {"id": 2, "name": "Item 2", "description": "This is item 2"},
-]
+
+@app.get("/ai/")
+@app.get("/ai/assets/<filename>")
+def ai_workspace(filename=None):
+    path = f"assets/{filename}" if filename else "index.html"
+    response = send_from_directory("web/dist", path)
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; object-src 'none'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'none'; img-src 'none'"
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @app.route("/", methods=["GET"])
@@ -28,6 +39,24 @@ def home():
         {
             "message": "Welcome to the End-to-End Automation API Platform",
             "services": {
+                "ai_agent": {
+                    "base_url": "/api/ai-agent",
+                    "endpoints": [
+                        "GET /status",
+                        "POST /infer",
+                        "POST /sessions",
+                        "GET /sessions",
+                        "GET /sessions/<id>",
+                        "DELETE /sessions/<id>",
+                        "POST /chat",
+                        "POST /documents",
+                        "GET /documents",
+                        "GET /documents/<id>",
+                        "POST /documents/<id>/reindex",
+                        "DELETE /documents/<id>",
+                        "POST /search",
+                    ],
+                },
                 "newt_ai": {
                     "base_url": "/api/newt-ai",
                     "endpoints": ["GET /status", "GET /config", "POST /config", "POST /infer"],
@@ -62,7 +91,7 @@ def get_items():
 
 @app.route("/api/items/<int:item_id>", methods=["GET"])
 def get_item(item_id):
-    item = next((item for item in items if item["id"] == item_id), None)
+    item = find_item(item_id)
     if item is None:
         return jsonify({"error": f"Item with id {item_id} not found"}), 404
     return jsonify(item), 200
