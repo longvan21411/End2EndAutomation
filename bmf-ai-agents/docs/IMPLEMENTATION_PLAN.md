@@ -1,5 +1,9 @@
 # AI implementation plan
 
+The [13-phase agent architecture roadmap](AGENT_ROADMAP.md) tracks the agent extensions to this plan. Its phases are independent of the AI phase numbers below.
+
+The proposed [Agent Knowledge roadmap](AGENT_KNOWLEDGE.md#knowledge-roadmap) covers project knowledge, approved learning and evaluation. Use **Agent Knowledge Phase NN** for that work.
+
 Use **Implement AI Phase NN** for one phase. **Continue AI implementation** follows [current progress](IMPLEMENTATION_STATUS.md) in numeric order. Apply the [master requirements](MASTER_PROMPT.md#architecture-requirements). Dependencies are phase numbers. Each guide defines its own checks.
 
 | Phase | Guide | Depends on | Acceptance summary |
@@ -14,7 +18,7 @@ Use **Implement AI Phase NN** for one phase. **Continue AI implementation** foll
 | 07 | [LangGraph workflows and approval](phases/07-langgraph.md) | 04, 06 | Approval resumes exactly one action after restart |
 | 08 | [MCP integration](phases/08-mcp.md) | 04, 07 | Catalog lookup and arithmetic recover after tool failure |
 | 09 | [Multi-agent orchestration](phases/09-multi-agent.md) | 07, 08 | Parallel probe and research results survive partial failure |
-| 10 | [Web application](phases/10-frontend.md) | 09 | Accessible UI exercises sessions, documents, approvals and errors |
+| 10 | [Web application](phases/10-frontend.md) | 09 | Accessible workspace covers chat, indexing, approvals, recovery, tracing, [token reports](WEB.md#agent-tokens), logs, health and [Data Explorer](phases/10-frontend.md#data-explorer-requirements) |
 | 11 | [Production readiness and acceptance](phases/11-production.md) | 10 | G1 and G2 checks and notebook traceability report document release readiness |
 
 ## Verification strategy

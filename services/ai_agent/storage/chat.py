@@ -1,6 +1,6 @@
 from psycopg.types.json import Jsonb
 
-SESSION = "session_id, title, created_at, updated_at"
+SESSION = "session_id, agent_id, configuration_version, title, created_at, updated_at"
 MESSAGE = "message_id, role, content, created_at, model, usage, citations, tools_used, retrieval"
 
 
@@ -22,22 +22,24 @@ def principal(db, subject):
     return row["owner_id"]
 
 
-def create(db, owner, title):
+def create(db, owner, title, agent_id="general", version="general", configuration_version=None):
     return db.execute(
-        f"INSERT INTO ai_sessions(owner_id,title) VALUES (%s,%s) RETURNING {SESSION}",
-        (owner, title),
+        "INSERT INTO ai_sessions(owner_id,title,agent_id,agent_version,configuration_version) "
+        f"VALUES (%s,%s,%s,%s,%s) RETURNING {SESSION}",
+        (owner, title, agent_id, version, configuration_version),
     ).fetchone()
 
 
-def sessions(db, owner, cursor, limit):
+def sessions(db, owner, cursor, limit, *, agent_id=None):
     return db.execute(
         f"""
-        SELECT {SESSION} FROM ai_sessions WHERE owner_id=%s
+        SELECT {SESSION} FROM ai_sessions WHERE owner_id=%s AND NOT playground
+        AND (%s::text IS NULL OR agent_id=%s)
         AND (%s::uuid IS NULL OR (updated_at, session_id) < (
             SELECT updated_at, session_id FROM ai_sessions WHERE owner_id=%s AND session_id=%s))
         ORDER BY updated_at DESC, session_id DESC LIMIT %s
     """,
-        (owner, cursor, owner, cursor, limit),
+        (owner, agent_id, agent_id, cursor, owner, cursor, limit),
     ).fetchall()
 
 
@@ -146,6 +148,14 @@ def begin(db, owner, sid, message, key, options):
             VALUES (%s,%s,%s,'user',%s,%s,now()+interval '24 hours',%s)""",
             (owner, sid, last + 1, message, key, Jsonb(options)),
         )
+        # Agent switches create a session before the first prompt exists.
+        # Explicit action proposals must never rename the session before approval.
+        if last == 0 and not options.get("action"):
+            db.execute(
+                """UPDATE ai_sessions SET title=%s
+                WHERE owner_id=%s AND session_id=%s AND title='New chat'""",
+                (message[:70], owner, sid),
+            )
         touch(db, owner, sid)
         return last + 1, None
 

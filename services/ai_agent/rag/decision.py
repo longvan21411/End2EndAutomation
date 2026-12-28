@@ -2,7 +2,7 @@
 
 import re
 
-from .retrieve import MISSING, evidence_prompt, ground
+from .retrieve import MISSING, SearchResults, evidence_prompt, ground
 
 PERSONAL = ("chat_memory", "lessons_learned")
 STOP = set(
@@ -72,6 +72,8 @@ def collect(question, lookup, budget=3):
         hits = lookup(query)
         refs = [hit["citation"] for hit in hits]
         attempts.append({"query": query, "references": refs})
+        if isinstance(hits, SearchResults):
+            attempts[-1]["storage"] = hits.evidence
         for hit in hits:
             ref = hit["citation"]
             key = (

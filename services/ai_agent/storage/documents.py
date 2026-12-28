@@ -4,8 +4,9 @@ from psycopg.types.json import Jsonb
 from ..rag.embeddings import Chroma
 from ..rag.ingest import Unavailable, digest, original, split
 from .chat import lock
+from .meter import indexing
 
-FIELDS = "document_id,source,scope,revision,status,error,chunk_count,updated_at"
+FIELDS = "document_id,source,scope,revision,status,error,chunk_count,embedding_tokens,updated_at"
 ACCESS = "(owner_id=%s OR (scope='repository' AND %s)) AND status!='deleting'"
 
 
@@ -34,6 +35,16 @@ def detail(db, owner, repo, did):
     if not row:
         raise MissingDocument
     return row
+
+
+def with_preview(db, row):
+    """Include only saved excerpts from the authorized document's active revision."""
+    preview = db.execute(
+        """SELECT ordinal, excerpt, locator FROM ai_chunks
+           WHERE document_id=%s AND revision=%s ORDER BY ordinal LIMIT 3""",
+        (row["document_id"], row["revision"]),
+    ).fetchall()
+    return {**row, "preview": preview}
 
 
 def owned_document(db, owner, did):
@@ -110,7 +121,7 @@ def index(db, options, owner, source, data, *, force=False):
             (owner, checksum, source),
         ).fetchone()
         if duplicate:
-            return duplicate, 200
+            return {**duplicate, "duplicate": True}, 200
     chunks = split(source, data, options)
     with db.transaction():
         if row is None:
@@ -135,7 +146,8 @@ def index(db, options, owner, source, data, *, force=False):
         options.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with original(options, did, rev).open("xb") as f:
             f.write(data)
-        Chroma(options, scope).write(key, vectors)
+        with indexing(did, rev):
+            embedding_tokens = Chroma(options, scope).write(key, vectors)
         with db.transaction():
             db.execute("DELETE FROM ai_chunks WHERE document_id=%s", (did,))
             with db.cursor() as cur:
@@ -153,9 +165,10 @@ def index(db, options, owner, source, data, *, force=False):
                 queue(db, did, row["revision"])
             result = db.execute(
                 f"""UPDATE ai_documents SET status='ready',revision=%s,
-                content_hash=%s,chunk_count=%s,updated_at=now() WHERE document_id=%s
+                content_hash=%s,chunk_count=%s,embedding_tokens=%s,updated_at=now()
+                WHERE document_id=%s
                 RETURNING {FIELDS}""",
-                (rev, checksum, len(chunks), did),
+                (rev, checksum, len(chunks), embedding_tokens, did),
             ).fetchone()
     except (Unavailable, OSError, psycopg.Error) as exc:
         db.execute(

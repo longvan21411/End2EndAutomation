@@ -32,7 +32,7 @@ if [[ ${RUN_AI_WEB:-0} == 1 ]]; then
     "$python_bin" -m tests.web_fixture
     exit 0
 fi
-RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_upload
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_upload tests.test_ai_explorer tests.test_ai_rag.Integration.test_project_sources
 compose down
 start
 RUN_AI_RAG=1 RUN_CHAT_POSTGRES=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_restart tests.test_ai_chat

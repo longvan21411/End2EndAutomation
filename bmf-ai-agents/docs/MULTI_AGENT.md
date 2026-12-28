@@ -39,3 +39,7 @@ These calls use the running Flask application through WSGI with fresh requests. 
 - GET /api/ai-agent/workflows/{id}/history returns role, step, outcome, duration_ms and usage. Deterministic roles report zero tokens. Model-backed roles report provider usage when available. Older events and unavailable counts can be null. A completed idempotent replay returns the saved observation. Submit a new turn to refresh it.
 
 Run `.venv/bin/python -m unittest tests.test_ai_team.TeamTests` for routing and reviewer checks. Run `scripts/check-ai-rag.sh` for disposable PostgreSQL, Chroma, MiniLM, concurrent scheduling, live in-process checks, partial failures and replay. Run `RUN_MCP_CATALOG=1 scripts/check-ai-chat.sh` for workflow recovery, usage and real catalog checks.
+
+## Domain specialists
+
+The [agent roadmap](AGENT_ROADMAP.md) extends the original team with seven optional [read-only roles](AGENT_GROUPS.md#read-only-domain-assistance). LangGraph invokes one domain node after planning for an eligible domain request. It uses the same session history, permission-filtered retrieval, BMF client, reviewer, response and token meter. Independent probe and lookup branches retain their existing parallel execution. Only registered Python modules provide behavior. Managed profiles grant skills by ID and cannot upload executable code.

@@ -1,0 +1,88 @@
+"""Validate citations and operation results."""
+
+from uuid import UUID
+
+from ...rag import retrieve
+from ...storage.documents import ACCESS
+from .research import digest
+
+
+def verify(db, owner, repo, candidate, agent=None):
+    ref = candidate["citation"]
+    try:
+        document = UUID(ref["document_id"])
+        ordinal = int(ref["chunk_id"])
+        revision = ref["revision"]
+        if not 0 <= ordinal < 2**31 or type(revision) is not int or not 0 < revision < 2**31:
+            return None
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+    if agent and agent.id != "general" and document not in agent.documents:
+        return None
+    row = db.execute(
+        f"""SELECT source,locator,excerpt,scope FROM ai_chunks
+        JOIN ai_documents USING(document_id,revision)
+        WHERE {ACCESS} AND document_id=%s AND revision=%s AND ordinal=%s""",
+        (owner, repo, document, revision, ordinal),
+    ).fetchone()
+    if not row or digest(row["excerpt"]) != candidate["digest"]:
+        return None
+    if agent and row["scope"] not in agent.sources:
+        return None
+    canonical = {
+        "document_id": str(document),
+        "revision": ref["revision"],
+        "chunk_id": str(ordinal),
+        "source": row["source"],
+        **row["locator"],
+    }
+    return row["excerpt"] if canonical == ref else None
+
+
+def review_calls(calls, allowed):
+    from .api import PROBES
+
+    checked = []
+    for call in calls:
+        name = call["name"]
+        if name not in allowed:
+            call = {**call, "status": "denied", "result": None}
+        elif name in PROBES and call["status"] == "ok":
+            if call["result"] != {"code": 200, "status": PROBES[name][1]}:
+                call = {**call, "status": "unverified", "result": None}
+        checked.append(call)
+    return checked
+
+
+def check(state, db, owner, repo, allowed, agent=None):
+    if state.get("approved") is False:
+        return {"review_outcome": "rejected"}
+    if state.get("team"):
+        calls = list(state.get("api_calls", []))
+        if "lookup_call" in state:
+            calls.append(state["lookup_call"])
+        checked = review_calls(calls, allowed)
+        candidates = state.get("research_result", {}).get("candidates", [])
+        verified = [c for c in candidates if verify(db, owner, repo, c, agent)]
+        tasks = state["team"]["tasks"]
+        partial = (
+            not tasks
+            or any(c["status"] != "ok" for c in checked)
+            or "research" in tasks
+            and (not verified or len(verified) != len(candidates))
+        )
+        return {
+            "review_outcome": "partial" if partial else "accepted",
+            "checked": checked,
+            "verified": verified,
+            "tools_left": 6 - len(calls),
+        }
+    refs = state.get("evidence", [])
+    if refs and retrieve.visible(db, owner, repo, refs, agent) != refs:
+        return {"review_outcome": "stale"}
+    return {"review_outcome": "accepted"}
+
+
+DEPENDENCIES = ["PostgreSQL", "Research", "API probe catalog"]
+VERSION = 1
+SKILLS = {"verify"}

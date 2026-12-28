@@ -1,43 +1,28 @@
 """A durable graph per chat turn. Checkpoints carry references, never clients or credentials."""
 
 from time import monotonic
-from typing import Literal, TypedDict
+from uuid import uuid4
 
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 from psycopg.types.json import Jsonb
+from pydantic import ValidationError
 
 from observability import ai
 
-from ..agents import team
-from ..rag import decision, ingest, retrieve
-from ..storage import chat
-from . import review, store
+from ..agents import domains
+from ..agents.contracts import STEPS, AgentInput, AgentOutput, State
+from ..agents.skills import SKILLS
+from ..agents.system import api, planner, research, response, reviewer, tool
+from ..rag import ingest
+from ..storage import chat, meter
+from ..storage.database import connect
+from . import agent_io, review, store
 
-MAX_ATTEMPTS = 3
 
-
-class State(TypedDict, total=False):
-    owner_id: str
-    session_id: str
-    sequence: int
-    plan: Literal["approval", "tools", "retrieval", "team"]
-    team: dict
-    research_result: dict
-    api_calls: list[dict]
-    lookup_call: dict
-    checked: list[dict]
-    verified: list[dict]
-    searches_left: int
-    tools_left: int
-    evidence: list[dict]
-    results: list[str]
-    needs_tools: bool
-    action_id: str
-    approved: bool
-    review_outcome: Literal["accepted", "stale", "rejected", "partial"]
-    response: Literal["completed", "rejected"]
+class ContractFailure(Exception):
+    pass
 
 
 class InferenceFailure(Exception):
@@ -46,23 +31,54 @@ class InferenceFailure(Exception):
         self.response = response
 
 
-def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
+def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
     wid = row["workflow_id"]
     owner = row["owner_id"]
     builder = StateGraph(State)
+    api_allowed = allowed.intersection(agent.skills.get("api", []))
+    tool_allowed = allowed.intersection(agent.skills.get("tool", []))
+    allowed = api_allowed | tool_allowed
 
-    def node(name, role):
+    def node(name):
+        role = STEPS[name][0]
+
         def register(fn):
             def run(state):
+                with meter.collect(
+                    db, owner, row.get("request_id"), name, wid, role, row["attempts"] + 1
+                ) as event:
+                    return execute_node(state, event)
+
+            def execute_node(state, event):
+                snapshot = {
+                    "input": agent_io.capture(agent_io.inputs, name, state, payload, history)
+                }
                 start = monotonic()
                 try:
-                    result = fn(state)
-                except Exception:
+                    if role not in agent.skills:
+                        raise chat.Conflict
+                    try:
+                        task = AgentInput(step=name, attempt=row["attempts"] + 1, state=state)
+                        if (
+                            task.state["owner_id"],
+                            task.state["session_id"],
+                            task.state["sequence"],
+                        ) != (str(owner), str(row["session_id"]), row["sequence"]):
+                            raise ContractFailure
+                        result = AgentOutput(step=name, updates=fn(task)).updates
+                    except ValidationError:
+                        raise ContractFailure from None
+                except Exception as exc:
+                    snapshot["output"] = {"error": type(exc).__name__}
                     ai.STEPS.labels(role, "error").observe(monotonic() - start)
-                    store.event(db, wid, name, "error", start, role)
+                    event.update(
+                        store.event(db, wid, name, "error", start, role, agent_io=snapshot)
+                    )
                     raise
                 usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
-                if name in ("retrieval", "tools") and row["draft"].get("model"):
+                if (name in ("retrieval", "tools") or name in domains.SPECIALISTS) and row[
+                    "draft"
+                ].get("model"):
                     usage = row["draft"].get("usage")
                 outcome = "ok"
                 if (
@@ -76,7 +92,8 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
                 ):
                     outcome = "partial"
                 ai.STEPS.labels(role, outcome).observe(monotonic() - start)
-                store.event(db, wid, name, outcome, start, role, usage)
+                snapshot["output"] = agent_io.capture(agent_io.outputs, name, result, row["draft"])
+                event.update(store.event(db, wid, name, outcome, start, role, usage, snapshot))
                 return result
 
             builder.add_node(name, run)
@@ -84,33 +101,37 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
 
         return register
 
-    @node("plan_turn", "planner")
-    def plan(state):
+    @node("plan_turn")
+    def plan(task: AgentInput):
         item = review.action(db, wid)
         if item:
             return {"plan": "approval", "action_id": str(item["action_id"])}
-        assignment = team.plan(payload)
-        if assignment is not None:
-            return {"plan": "team", "team": assignment}
-        source, _ = decision.plan(payload, history)
-        return {"plan": "tools" if source == "chat" else "retrieval"}
+        return planner.route(payload, history, agent)
 
-    @node("research", "research")
-    def documents(state):
-        result = team.research(payload, history, lookup)
+    @node("research")
+    def documents(task: AgentInput):
+        result = research.research(payload, history, lookup)
         return {"research_result": result, "searches_left": 3 - len(result["searches"])}
 
-    @node("api", "api")
-    def probes(state):
-        return {"api_calls": team.api(app, state["team"]["probes"], allowed)}
+    @node("api")
+    def probes(task: AgentInput):
+        state = task.state
+        return {"api_calls": api.api(app, state["team"]["probes"], api_allowed)}
 
-    @node("lookup", "tool")
-    def lookup_one(state):
-        return {
-            "lookup_call": team.lookup_tool(
-                state["team"]["lookup"], allowed, app.config["AI_CATALOG_ORIGIN"]
-            )
-        }
+    @node("lookup")
+    def lookup_one(task: AgentInput):
+        state = task.state
+        lookup_task = state["team"]["lookup"]
+        try:
+            call = tool.lookup_tool(lookup_task, tool_allowed, app.config["AI_CATALOG_ORIGIN"])
+        except (TimeoutError, ConnectionError) as exc:
+            call = {
+                "name": lookup_task[0],
+                "call_id": str(uuid4()),
+                "result": None,
+                "status": "timeout" if isinstance(exc, TimeoutError) else "unavailable",
+            }
+        return {"lookup_call": call}
 
     def stage(result):
         if isinstance(result, tuple):
@@ -118,10 +139,23 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
         db.execute("UPDATE ai_workflows SET draft=%s WHERE workflow_id=%s", (Jsonb(result), wid))
         row["draft"] = result
 
-    @node("retrieval", "research")
-    def research(state):
+    def domain(task: AgentInput):
         if not row["draft"]:
-            stage(decision.answer(payload, history, lookup, invoke, allowed, defer_tools=True))
+            stage(domains.answer(task.role, agent, payload, history, lookup, invoke))
+        result = row["draft"]
+        return {
+            "evidence": result.get("citations", []),
+            "searches_left": 3 - len(result["retrieval"]["searches"]),
+        }
+
+    for role in domains.SPECIALISTS:
+        node(role)(domain)
+        builder.add_edge(role, "review")
+
+    @node("retrieval")
+    def retrieval(task: AgentInput):
+        if not row["draft"]:
+            stage(research.draft(payload, history, lookup, invoke, tool_allowed))
         result = row["draft"]
         return {
             "needs_tools": "answer" not in result,
@@ -129,15 +163,12 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
             "evidence": result.get("citations", []),
         }
 
-    @node("tools", "tool")
-    def tools(state):
+    @node("tools")
+    def tools(task: AgentInput):
         if not row["draft"] or "answer" not in row["draft"]:
-            result = invoke(payload.message, history, allowed=allowed)
-            if isinstance(result, dict):
-                result["retrieval"] = (row["draft"] or {}).get(
-                    "retrieval", {"source": "chat", "searches": []}
-                )
-            stage(result)
+            if not agent.can("tool", "chat"):
+                raise chat.Conflict
+            stage(tool.draft(payload, history, invoke, tool_allowed, row["draft"]))
         calls = row["draft"]["tools_used"]
         return {"results": [call["call_id"] for call in calls], "tools_left": 6 - len(calls)}
 
@@ -147,56 +178,39 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
 
     builder.add_node("approval", approval)
 
-    @node("execute", "tool")
-    def execute(state):
+    @node("execute")
+    def execute(task: AgentInput):
+        state = task.state
+        skill = SKILLS["tool", "rename_session"]
+        if (
+            not agent.can(skill.role, skill.name)
+            or not skill.requires_approval
+            or state.get("approved") is not True
+        ):
+            raise chat.Conflict
         review.execute(db, row, state["action_id"])
         return {"results": [state["action_id"]]}
 
-    @node("review", "reviewer")
-    def check(state):
-        if state.get("approved") is False:
-            return {"review_outcome": "rejected"}
-        if state.get("team"):
-            calls = list(state.get("api_calls", []))
-            if "lookup_call" in state:
-                calls.append(state["lookup_call"])
-            checked = team.review_calls(calls, allowed)
-            candidates = state.get("research_result", {}).get("candidates", [])
-            verified = [c for c in candidates if team.verify(db, owner, repo, c)]
-            tasks = state["team"]["tasks"]
-            partial = (
-                not tasks
-                or any(c["status"] != "ok" for c in checked)
-                or "research" in tasks
-                and (not verified or len(verified) != len(candidates))
-            )
-            return {
-                "review_outcome": "partial" if partial else "accepted",
-                "checked": checked,
-                "verified": verified,
-                "tools_left": 6 - len(calls),
-            }
-        refs = state.get("evidence", [])
-        if refs and retrieve.visible(db, owner, repo, refs) != refs:
-            return {"review_outcome": "stale"}
-        return {"review_outcome": "accepted"}
+    @node("review")
+    def check(task: AgentInput):
+        state = task.state
+        return reviewer.check(state, db, owner, repo, allowed, agent)
 
-    @node("respond", "response")
-    def respond(state):
-        outcome = state["review_outcome"]
-        if state.get("team"):
-            stage(team.respond(state, db, owner, repo, allowed))
-        elif state.get("action_id"):
-            stage(decision.local("Session renamed." if state["approved"] else "Action rejected."))
-        elif outcome == "stale":
-            stage({**decision.local(retrieve.MISSING), "retrieval": row["draft"]["retrieval"]})
-        return {"response": "rejected" if outcome == "rejected" else "completed"}
+    @node("respond")
+    def respond(task: AgentInput):
+        state = task.state
+        result = response.finalize(state, db, owner, repo, allowed, row["draft"], agent)
+        if result is not None:
+            stage(result)
+        return {"response": "rejected" if state["review_outcome"] == "rejected" else "completed"}
 
     builder.add_edge(START, "plan_turn")
 
     def route(state):
         if state["plan"] == "team":
             return state["team"]["tasks"] or ["review"]
+        if state["plan"] == "specialist":
+            return state["specialist"]
         return state["plan"]
 
     builder.add_conditional_edges("plan_turn", route)
@@ -208,21 +222,29 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, app):
     builder.add_edge("execute", "review")
     builder.add_edge("review", "respond")
     builder.add_edge("respond", END)
-    return builder.compile(checkpointer=PostgresSaver(db))
+    return builder
 
 
-def run(db, row, payload, history, lookup, invoke, allowed, repo, app):
+def run(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
+    builder = build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app)
+    # LangGraph checkpoints in a background pipeline. Sharing its connection with
+    # node queries can race pipeline teardown while psycopg is fetching a row.
+    with connect(app.config["AI_DATABASE"]) as checkpoints:
+        graph = builder.compile(checkpointer=PostgresSaver(checkpoints))
+        return _execute(graph, db, row, agent.max_attempts)
+
+
+def _execute(graph, db, row, max_attempts):
     wid = row["workflow_id"]
     owner = row["owner_id"]
     config = {"configurable": {"thread_id": str(wid)}, "recursion_limit": 12}
-    graph = build(db, row, payload, history, lookup, invoke, allowed, repo, app)
     snap = graph.get_state(config)
     item = review.action(db, wid)
     start = monotonic()
     # Hard crashes can consume a try without reaching the exception handler.
     # A committed action still requires finalization, never a second mutation.
     if (
-        row["attempts"] >= MAX_ATTEMPTS
+        row["attempts"] >= max_attempts
         and not (item and item["executed_at"])
         and (snap.next or not snap.values)
     ):
@@ -253,17 +275,21 @@ def run(db, row, payload, history, lookup, invoke, allowed, repo, app):
                 )
             graph.invoke(data, config, durability="sync")
             snap = graph.get_state(config)
-    except (InferenceFailure, ingest.Unavailable):
+    except (InferenceFailure, ingest.Unavailable, ContractFailure, TimeoutError) as exc:
+        terminal = (
+            attempts["attempts"] >= max_attempts
+            or isinstance(exc, ContractFailure)
+            or isinstance(exc, InferenceFailure)
+            and not exc.response[0]["error"]["retryable"]
+        )
         with db.transaction():
             store.event(db, wid, "run", "error", start)
-            if attempts["attempts"] >= MAX_ATTEMPTS:
+            if terminal:
                 db.execute(
                     "UPDATE ai_workflows SET status='failed',draft=NULL WHERE workflow_id=%s",
                     (wid,),
                 )
-        ai.WORKFLOWS.labels(
-            "failed" if attempts["attempts"] >= MAX_ATTEMPTS else "interrupted"
-        ).inc()
+        ai.WORKFLOWS.labels("failed" if terminal else "interrupted").inc()
         raise
     if snap.interrupts:
         with db.transaction():

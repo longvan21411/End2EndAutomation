@@ -11,15 +11,33 @@ Prefix `/api/ai-agent`. Phase 02 implements GET /status and POST /infer with [si
 
 See [operations](OPERATIONS.md) for per-worker write limits, request size ceilings and Retry-After.
 
+## Browser connection
+
+The workspace sends an individual bearer token and a random X-AI-Tab header (32 lowercase hexadecimal characters) to POST /web-session. A 204 response sets a signed HttpOnly, SameSite=Strict session cookie scoped to /api/ai-agent. The browser sends the matching header with the cookie on subsequent requests. The signature expires after eight hours and becomes invalid if the configured individual token changes. DELETE /web-session returns 204 and clears the cookie. Existing bearer clients need no changes.
+
 ## Inference and chat
 
 | Method and path | Request | Success |
 | --- | --- | --- |
 | GET /status | No body | Service state and named component states for BMF, PostgreSQL, Chroma and MCP. Distinguish unconfigured, unchecked, available and unavailable. No secrets. |
+| GET /monitor | Individual identity, no parameters | checked_at and checks for postgresql, chroma, documents, minilm and bmf. Each check reports state and nullable ms. Component failures return individual states within HTTP 200. BMF configuration validation makes no inference call. When available, agents.registered and agents.available report system roles and visible assistants. |
 | POST /infer | prompt | answer, model and nullable usage. Stateless. Missing BMF configuration returns 503. |
-| POST /sessions | Optional title | 201 with session_id, title, created_at and updated_at |
+| GET /agents | Individual credential | System versions, role-qualified skills, approval requirements and authorized [user profiles](AGENT_GROUPS.md) with version and execution limits. Project profiles include `available_sources`, the assigned, permitted scopes with indexed revisions accessible to this account. |
+| GET /agents/management | Individual credential | Registry metadata, own usage, per-assistant session_count and latest ten executions per agent. System roles include dependencies, required_skills and project_skills. Editors receive managed profile fields and revision numbers. |
+| GET /agents/{id}/monitor/sessions | Individual credential | Caller-owned sessions across versions of a selectable agent. Supports limit and cursor. |
+| GET /agents/{id}/monitor/workflows | Individual credential | Caller-owned workflows for this agent with prompt previews, roles and status. Supports limit and cursor. |
+| GET /agents/{id}/monitor/tokens | Individual credential | Workflow ledger totals grouped by System Agent and provider for this account and agent. Excludes standalone indexing. |
+| GET /agents/{id}/versions | Agent administrator | Saved revision metadata, newest first. Supports limit and cursor. Includes enabled state, editor, change time, operation and restore source. |
+| GET /agents/{id}/versions/{revision} | Agent administrator | Saved profile, enabled state and recorded System Agent versions for comparison. Returns 404 for a missing revision. |
+| POST /agents/{id}/restore | Agent administrator | Submit the current integer `revision` and earlier integer `target`. Returns the new revision and `restored_from`. The server reads the saved settings and revalidates them. Invalid targets return 400, unavailable profiles or sources return 403 and concurrent updates return 409. |
+| POST /agents/playground | Agent administrator | Run one metered prompt with a required Idempotency-Key. See [Playground](AGENT_GROUPS.md#agent-playground). |
+| POST /agents | Agent administrator | Create a profile with `profile`, `enabled`, and `revision` set to 0. Returns 201. |
+| PUT /agents/{id} | Agent administrator | Replace the managed configuration with the same ID and current revision. Returns 200, or 409 for a stale revision. Creation and updates reject inaccessible new document assignments, mismatched accessible document scopes, missing required roles and invalid skill selections. |
+| POST /sessions | Optional title and agent_id (default general) | 201 with session_id, agent_id, configuration_version, title, created_at and updated_at. The configuration version is nullable for legacy sessions. Unavailable agents return 403. |
 | GET /sessions | Pagination | Owned sessions ordered by latest update |
 | GET /sessions/{id} | Pagination for messages | Session fields, chronological messages and next_cursor |
+| POST /chat with scheduled_for | Individual scheduling grant, Idempotency-Key, timezone-aware due time and eligible specialist prompt | 202 with workflow_id, status, step and scheduled_for. See [worker setup](WORKFLOWS.md#scheduled-specialist-turns). |
+| DELETE /workflows/{id}/schedule | Owner of a pending scheduled workflow | 204 after cancellation |
 | POST /chat with rename_session | Explicit title change request | 202 pending owner approval |
 | DELETE /sessions/{id} | No body | 204 after purge or 202 while cleanup is pending |
 | POST /chat | session_id, message, optional use_documents, source, top_k and action | Completed turn or 202 with pending approval |
@@ -69,14 +87,14 @@ In chat, use_documents=true requires document evidence. False bypasses retrieval
 
 | Method and path | Request | Success |
 | --- | --- | --- |
-| POST /documents | Multipart file, PDF, Markdown or plain text | 201 indexed document or 200 existing identical document |
+| POST /documents | Multipart file, PDF, Markdown or plain text | 201 first revision or 200 replacement or duplicate. Identical content returns duplicate=true and the existing source |
 | GET /documents | Pagination | Accessible document summaries |
 | GET /documents/{id} | No body | Document summary including indexing status and safe error if any |
 | POST /documents/{id}/reindex | No body | Updated summary after rebuilding from stored original |
 | DELETE /documents/{id} | Upload owner | 204 or 202 with cleanup pending |
 | POST /search | query, optional top_k from 1 to 20, default 4 | matches with excerpt, distance and citation. Empty array on no evidence. |
 
-Summaries include document_id, source, revision, status, chunk_count and updated_at. Use one-based PDF pages or line ranges for text. Restrict repository ingestion to an operator command and approved paths. Keep personal memory out of document search. For 202 deletion return resource_id and status deleting. Repeat DELETE to check cleanup. Hide removed data from reads immediately.
+Summaries include document_id, source, revision, status, chunk_count, embedding_tokens and updated_at. embedding_tokens counts non-padding MiniLM inputs after truncation across all chunks of the active revision, including special tokens and repeated overlap. Older revisions have null until reindexed. Duplicate uploads return the saved count and use no additional tokens. Upload, reindex and individual document responses also include preview, the first three saved chunks of the active revision in ordinal order. Each entry contains a zero-based ordinal, plain text excerpt and locator. Lists omit previews. A failed replacement can retain an earlier searchable revision. Use one-based PDF pages or line ranges for text. Restrict repository ingestion to an operator command and approved paths. Keep personal memory out of document search. For 202 deletion return resource_id and status deleting. Repeat DELETE to check cleanup. Hide removed data from reads immediately.
 
 ## Workflows and integrations
 
@@ -84,9 +102,11 @@ POST /chat accepts an explicit action object with operation rename_session and a
 
 | Method and path | Request | Success |
 | --- | --- | --- |
-| GET /workflows | Optional status and pagination | Accessible workflows, including pending reviews |
+| GET /system-logs/{workflow_id} | Individual user, no body | Workflow ID, status and chronological items combining up to 200 recent Flask POST logs for this workflow, pending or legacy traces, message save times and up to 100 LangGraph events. Each item includes source, level, message and timestamp. |
+| GET /traces | Optional selected request ID | Up to 200 recent access records for the individual caller, selected ID and up to 100 ordered workflow events. The default selection follows the latest linked workflow POST. |
+| GET /workflows | Optional status and pagination | Accessible workflows, including pending reviews, prompt preview (240 characters) and distinct recorded agent roles |
 | GET /workflows/{id} | No body | workflow_id, session_id, status, current step, issues and pending action or final result |
-| GET /workflows/{id}/history | Pagination | Ordered events with timestamp, role, step, duration_ms, outcome and nullable token usage |
+| GET /workflows/{id}/history | Pagination | Ordered events with timestamp, role, step, duration_ms, outcome, nullable token usage and nullable agent_io with input and output objects |
 | POST /workflows/{id}/approve | action_id, optional comment | Resume once. Return chat result or next 202 pause |
 | POST /workflows/{id}/reject | action_id, optional comment | workflow_id and status rejected |
 | POST /workflows/{id}/retry | Empty body | Continue a running workflow from its last checkpoint |
@@ -102,3 +122,39 @@ A 202 pause returns workflow_id, session_id, status awaiting_approval and pendin
 ```
 
 Use 400 for invalid fields, 401 for missing identity, 403 for prohibited operations, 404 for absent or inaccessible objects, 409 for state conflicts, 413 for size limits, 415 for unsupported content and 429 for rate limits. Use 502 for malformed upstream results, 503 for unavailable dependencies, 504 for timeouts and 500 for unexpected failures. Return safe details and correlate logs by request ID. Retry transient operations only when replay is safe.
+
+## Read-only Data Explorer
+
+`POST /api/ai-agent/data/explore` accepts an individual credential and a JSON query. The request body keeps search text out of URLs. The API applies the AI rate limit and performs inspection inside a read-only PostgreSQL transaction. Explorer requests are excluded from the rolling AI trace feed. No raw SQL or mutation endpoint is available.
+
+| Mode | Request fields | Result |
+| --- | --- | --- |
+| catalog | none | application tables and collections, scoped counts, ChromaDB availability and administrator flag |
+| rows | database (postgres or chroma), name, optional namespace, page (zero based), size (10/25/50/100), search, column, exact, sort, desc | rows, permitted fields, filtered total, SQL structure and constraints where applicable |
+| flow | id of workflow or message | saved prompt, reply metadata, events, retrieval evidence, checkpoint count, API responses |
+| integrity | id of document | original checksum and vector consistency for the active revision |
+| similar | database chroma, name, prompt or vector ID | up to ten authorized nearest matches with distances |
+| audit | database chroma, name, page, size | administrator-only unlinked IDs in a raw ChromaDB batch |
+
+Set `AI_EXPLORER_ADMINS` to comma-separated individual subject names only for trusted operators who need cross-user data access. Empty by default. Approval permissions do not grant explorer administration. Administrators can view approved projections of internal tables. Neither role can read serialized checkpoint payloads, action arguments, workflow drafts or idempotency keys through the explorer. Add new record projections and scope checks in `storage/explorer.py` before allowing newly discovered objects.
+
+## Agent token reports
+
+Both endpoints require an individual account and scope reads to its owner, including for Data Explorer administrators. Polling does not enter the rolling request feed. The [report implementation](../../services/ai_agent/storage/token_report.py) uses one filtered source for dashboard aggregates, drill-down and exports.
+
+| Method and path | Behavior |
+| --- | --- |
+| POST /tokens/report | Accepts a JSON object. Returns separate provider totals, role and model breakdowns, active days, hourly totals, ten highest consuming prompts per provider, model options and 25 recent records per page. |
+| GET /tokens/workflows/{id} | Accepts a workflow or linked message UUID. Returns the saved prompt, answer, status, attempts, ordered events, usage rows and request references. Returns 404 for inaccessible workflows. |
+
+Optional filters are inclusive UTC dates `start` and `end`, `role`, `model`, `provider` (BMF or MiniLM), `session` UUID, workflow `status` and `availability` (measured, unavailable, step or historical). Omit filters to include all values. Use zero-based `page`. Set `prompts` to true to also return a page of grouped turns. Agent execution counts use distinct event IDs. Call coverage excludes historical aggregates and local steps.
+
+Set `export` to true for usage metadata only. Each response contains up to 1,000 rows. Pass the returned `after` pair unchanged to request the next batch with the same filters. Stop on null. CSV formatting and JSON file creation happen in the browser.
+
+The document list includes matching project names in `projects` and stable IDs in `project_ids`. Both fields are limited to the caller’s available profiles with a matching source skill. Document access checks apply before either field is populated.
+
+## Playground requests
+
+Send `agent_id` and `prompt` (1–8000 characters) to `POST /api/ai-agent/agents/playground`. For an editable profile, optionally send `draft` with the same `profile`, `enabled` and `revision` fields used to save. Set `creating` to true and `revision` to 0 for a new profile. Omit the draft to run an enabled, authorized saved assistant. A test never writes to `ai_user_agents`. Actions and schedules are rejected.
+
+Use a new `Idempotency-Key` for each intentional test. Duplicate keys within the chat replay window and stale revisions return 409. Access violations return 403. An accepted test returns a run record with `session_id`, `workflow_id`, `configuration_version`, `created_at`, `elapsed_ms`, `step`, `status`, provider `usage` and retrieved document `evidence`. Check `status` and optional `failure` even on HTTP 200. Read the answer and recorded steps through the existing owner-scoped workflow detail and history endpoints.

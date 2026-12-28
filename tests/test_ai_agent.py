@@ -28,6 +28,7 @@ class AgentTests(unittest.TestCase):
         self.start_config = patch.dict(
             app.config,
             AI_AGENT_TOKEN="test-access",
+            AI_AGENT_USER_TOKENS="{}",
             BMF_OPTIONS=OPTIONS.copy(),
             BMF_CLIENT_FACTORY=self.factory,
         )
@@ -54,6 +55,34 @@ class AgentTests(unittest.TestCase):
         app.config["AI_AGENT_TOKEN"] = ""
         self.assertEqual(self.infer(prompt="hello").status_code, 503)
         self.factory.assert_not_called()
+
+    def test_web_session_requires_individual_login_and_matching_tab(self):
+        app.config["AI_AGENT_USER_TOKENS"] = '{"reader":"individual-secret"}'
+        tab = {"X-AI-Tab": "a" * 32}
+        login = {**tab, "Authorization": "Bearer individual-secret"}
+        url = BASE + "/web-session"
+        self.assertEqual(self.client.post(url, headers={**tab, **AUTH}).status_code, 403)
+        response = self.client.post(url, headers=login, base_url="https://localhost")
+        self.assertEqual(response.status_code, 204)
+        cookie = response.headers["Set-Cookie"]
+        for flag in ("HttpOnly", "SameSite=Strict", "Secure", "Path=/api/ai-agent"):
+            self.assertIn(flag, cookie)
+        self.assertNotIn("individual-secret", cookie)
+
+        def status(headers):
+            return self.client.get(BASE + "/status", headers=headers).status_code
+
+        self.assertEqual(status(tab), 200)
+        self.assertEqual(status({}), 401)
+        self.assertEqual(status({"X-AI-Tab": "b" * 32}), 401)
+        self.assertEqual(status({**tab, "Authorization": "Bearer wrong"}), 401)
+        self.assertEqual(self.client.post(url, headers=tab).status_code, 403)
+        with patch("services.ai_agent.routes.WEB_SESSION_SECONDS", -1):
+            self.assertEqual(status(tab), 401)
+        with patch.dict(app.config, AI_AGENT_USER_TOKENS='{"reader":"rotated"}'):
+            self.assertEqual(status(tab), 401)
+        self.assertEqual(self.client.delete(url, headers=tab).status_code, 204)
+        self.assertEqual(status(tab), 401)
 
     def test_configuration_is_optional(self):
         for options in [

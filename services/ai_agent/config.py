@@ -15,6 +15,7 @@ class BMFSettings(BaseModel):
     api_version: str = ""
     temperature: float = Field(default=0, ge=0, le=2)
     timeout_seconds: float = Field(default=10, gt=0, le=120)
+    max_tokens: int | None = Field(default=None, ge=1)
     max_retries: int = Field(default=1, ge=0, le=3)
 
     @property
@@ -46,6 +47,10 @@ def load_config() -> dict:
         "AI_REQUESTS_PER_MINUTE": int(values.get("AI_REQUESTS_PER_MINUTE") or 120),
         "AI_AGENT_TOKEN": values.get("AI_AGENT_TOKEN"),
         "AI_AGENT_USER_TOKENS": values.get("AI_AGENT_USER_TOKENS") or "{}",
+        "AI_SCHEDULED_SUBJECTS": values.get("AI_SCHEDULED_SUBJECTS", ""),
+        "AI_AGENT_ADMINS": values.get("AI_AGENT_ADMINS", ""),
+        "AI_EXPLORER_ADMINS": values.get("AI_EXPLORER_ADMINS", ""),
+        "AI_USER_AGENTS": values.get("AI_USER_AGENTS", ""),
         "AI_AGENT_TOOL_PERMISSIONS": values.get("AI_AGENT_TOOL_PERMISSIONS", ""),
         "AI_CATALOG_ORIGIN": values.get("AI_CATALOG_ORIGIN") or "http://127.0.0.1:5177",
         "AI_AGENT_APPROVERS": values.get("AI_AGENT_APPROVERS", ""),

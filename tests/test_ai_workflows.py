@@ -80,6 +80,9 @@ class Workflows(unittest.TestCase):
         self.assertEqual(self.client.get(self.session, headers=ALICE).json["title"], "Reviewed")
         events = self.client.get(self.path + "/history", headers=ALICE).json["items"]
         self.assertEqual([e["step"] for e in events].count("execute"), 1)
+        execution = next(e["agent_io"] for e in events if e["step"] == "execute")
+        self.assertTrue(execution["input"]["approved"])
+        self.assertTrue(execution["output"]["executed"])
         self.assertNotIn("Reviewed", str(events))
         self.assertEqual(self.client.delete(self.session, headers=ALICE).status_code, 204)
         self.assertEqual(self.client.get(self.path, headers=ALICE).status_code, 404)
@@ -170,6 +173,11 @@ class Workflows(unittest.TestCase):
         self.assertFalse(r.json["error"]["retryable"])
         detail = self.client.get(WF + "/" + r.json["error"]["workflow_id"], headers=ALICE)
         self.assertEqual(detail.json["status"], "failed")
+        events = self.client.get(
+            WF + "/" + r.json["error"]["workflow_id"] + "/history", headers=ALICE
+        ).json["items"]
+        failures = [e["agent_io"]["output"]["error"] for e in events if e["step"] == "tools"]
+        self.assertEqual(failures, ["InferenceFailure"] * 3)
         self.assertEqual(self.invoke.call_count, 3)
         self.invoke.side_effect = None
         self.assertEqual(

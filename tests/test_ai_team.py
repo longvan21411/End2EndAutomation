@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from threading import Barrier
@@ -5,7 +6,8 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from app import app
-from services.ai_agent.agents import team
+from services.ai_agent.agents import registry, team
+from services.ai_agent.agents.system import api, research, tool
 from services.ai_agent.rag import ingest
 from services.ai_agent.schemas import ChatRequest
 from tests import test_ai_chat
@@ -16,6 +18,44 @@ QUESTION = "Show deployment documentation from the README and check all three li
 
 
 class TeamTests(unittest.TestCase):
+    def test_profile_configuration(self):
+        profile = registry.CFW.model_dump(mode="json")
+        for invalid in [
+            {"id": "api"},
+            {"max_attempts": 4},
+            {"model_timeout_seconds": 0},
+            {"id": "general"},
+            {"skills": registry.CORE},
+            {"skills": {**registry.CORE, "research": ["chat_memory"]}},
+            {"skills": {**registry.CORE, "research": ["calculator"]}},
+            {"documents": ["not-a-document"]},
+        ]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                registry.profiles(json.dumps([{**profile, **invalid}]), "alice")
+        with self.assertRaises(ValueError):
+            registry.profiles(json.dumps([profile, profile]), "alice")
+        self.assertEqual(list(registry.profiles("[]", "alice")), ["general"])
+
+    def test_contracts(self):
+        from services.ai_agent.agents.contracts import STEPS, AgentInput, AgentOutput
+
+        self.assertEqual(set(registry.SYSTEM), {step[0] for step in STEPS.values()})
+        identity = {"owner_id": "alice", "session_id": "session", "sequence": 1}
+        with self.assertRaises(ValueError):
+            AgentInput(step="api", attempt=1, state=identity)
+        for step, patch_data in [
+            ("plan_turn", {"plan": "team", "team": {"tasks": ["execute"]}}),
+            (
+                "plan_turn",
+                {"plan": "team", "team": {"tasks": ["api", "api"], "probes": ["health"]}},
+            ),
+            ("api", {"api_calls": [], "approved": True}),
+            ("review", {"review_outcome": "invalid"}),
+            ("tools", {"results": []}),
+        ]:
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                AgentOutput(step=step, updates=patch_data)
+
     def test_plans(self):
         for text, tasks in [
             ("Explain readiness", ["research"]),
@@ -45,6 +85,7 @@ class TeamTests(unittest.TestCase):
         }
         candidate = {"citation": ref, "digest": team.digest("Deploy safely")}
         self.assertEqual(team.verify(db, 1, True, candidate), "Deploy safely")
+        self.assertIsNone(team.verify(db, 1, True, candidate, registry.CFW))
         for forged in [
             {**candidate, "digest": team.digest("Invented")},
             {**candidate, "citation": {**ref, "line_start": 999}},
@@ -55,13 +96,13 @@ class TeamTests(unittest.TestCase):
     def test_bad_probes_and_permissions(self):
         allowed = set(team.PROBES)
         with patch.object(
-            team, "read_probe", side_effect=[(503, "healthy"), (200, "starting"), TimeoutError()]
+            api, "read_probe", side_effect=[(503, "healthy"), (200, "starting"), TimeoutError()]
         ):
             calls = team.api(app, team.PROBES, allowed)
         checked = team.review_calls(calls, allowed)
         self.assertEqual([c["status"] for c in checked], ["unverified", "unverified", "timeout"])
         self.assertTrue(all(c["result"] is None for c in checked))
-        with patch.object(team, "read_probe") as read:
+        with patch.object(api, "read_probe") as read:
             self.assertEqual(team.api(app, ["health"], set())[0]["status"], "denied")
             read.assert_not_called()
 
@@ -92,9 +133,9 @@ class Integration(unittest.TestCase):
             return run
 
         with (
-            patch.object(team, "research", together(team.research)),
-            patch.object(team, "api", together(team.api)),
-            patch.object(team, "lookup_tool", together(team.lookup_tool)),
+            patch.object(research, "research", together(research.research)),
+            patch.object(api, "api", together(api.api)),
+            patch.object(tool, "lookup_tool", together(tool.lookup_tool)),
         ):
             reply = self.ask(QUESTION + " Also look up item 2.")
         self.assertEqual(reply["citations"][0]["source"], "README.md")
@@ -106,13 +147,35 @@ class Integration(unittest.TestCase):
         events = self.client.get(
             BASE + "/workflows/" + reply["workflow_id"] + "/history", headers=ALICE
         ).json["items"]
+        logs = {e["role"]: e["agent_io"] for e in events}
+        self.assertEqual(logs["planner"]["output"]["tasks"], ["research", "api", "lookup"])
+        self.assertEqual(logs["tool"]["input"], {"tool": "get_item", "id": 2})
+        self.assertEqual(len(logs["api"]["output"]["probes"]), 3)
+        self.assertGreater(logs["research"]["output"]["candidates"], 0)
+        self.assertEqual(logs["reviewer"]["output"]["verdict"], "accepted")
+        self.assertEqual(logs["response"]["output"]["answer_characters"], len(reply["answer"]))
+        self.assertNotIn(QUESTION, str(events))
         self.assertCountEqual(
-            [e["role"] for e in events],
-            ["planner", "research", "api", "tool", "reviewer", "response"],
+            [(e["step"], e["role"]) for e in events],
+            [
+                ("plan_turn", "planner"),
+                ("research", "research"),
+                ("api", "api"),
+                ("lookup", "tool"),
+                ("review", "reviewer"),
+                ("respond", "response"),
+            ],
         )
         self.assertTrue(
             all(e["duration_ms"] >= 0 and e["usage"]["total_tokens"] == 0 for e in events)
         )
+
+    def test_lookup_timeout(self):
+        with patch.object(tool, "lookup_tool", side_effect=TimeoutError):
+            result = self.ask(QUESTION + " Also look up item 2.")
+        self.assertTrue(result["citations"])
+        self.assertEqual(result["answer"].count("HTTP 200"), 3)
+        self.assertIn("get_item (timeout)", result["answer"])
 
     def test_partial(self):
         with patch("services.ai_agent.rag.retrieve.search", side_effect=ingest.Unavailable):
@@ -121,7 +184,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(result["issues"], [{"code": "missing_evidence"}])
         self.assertEqual(result["answer"].count("HTTP 200"), 3)
         with patch.object(
-            team, "read_probe", side_effect=[(200, "healthy"), (503, "alive"), (200, "starting")]
+            api, "read_probe", side_effect=[(200, "healthy"), (503, "alive"), (200, "starting")]
         ):
             result = self.ask()
         self.assertTrue(result["citations"])

@@ -1,0 +1,78 @@
+.system-logs .split,
+.log-levels {
+    flex-wrap: wrap;
+}
+.system-logs p {
+    margin: 12px 0;
+}
+.system-logs select {
+    width: 100%;
+    padding: 10px;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    margin: 10px 0;
+}
+.log-context,
+.log-entry {
+    overflow-wrap: anywhere;
+}
+.log-levels {
+    display: flex;
+    gap: 8px;
+    margin: 16px 0;
+}
+.log-levels button,
+.log-label {
+    font-size: 13px;
+    color: var(--sub);
+    background: var(--hover);
+    border-radius: 8px;
+    padding: 6px 10px;
+}
+.log-levels button {
+    border: 1px solid currentColor;
+}
+.log-levels button[aria-pressed="false"] {
+    background: transparent;
+    border-color: var(--edge);
+    text-decoration: line-through;
+}
+.system-logs [data-level="Information"] {
+    color: var(--accent);
+}
+.system-logs [data-level="Error"] {
+    color: var(--alert);
+}
+.system-logs [data-level="Debug"] {
+    color: #6a42a1;
+}
+.dark .system-logs [data-level="Debug"] {
+    color: #d4b8ff;
+}
+.log-entry {
+    border-bottom: 1px solid var(--edge);
+}
+.log-entry summary {
+    display: grid;
+    grid-template-columns: auto 100px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    padding: 12px 0;
+}
+.log-entry summary::before {
+    content: "▸";
+}
+.log-entry[open] summary::before {
+    content: "▾";
+}
+.log-label {
+    text-align: center;
+}
+.log-entry pre {
+    font-size: 12px;
+    overflow: auto;
+    max-height: 22rem;
+}

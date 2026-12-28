@@ -1,7 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 
 class InferenceRequest(BaseModel):
@@ -25,6 +25,7 @@ class InferenceResponse(BaseModel):
 
 
 class SessionRequest(BaseModel):
+    agent_id: str = Field(default="general", pattern=r"^[a-z][a-z0-9_-]{0,47}$")
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     title: str = Field(default="New chat", min_length=1, max_length=120, pattern=r"^[^\x00]+$")
 
@@ -47,6 +48,7 @@ class DecisionRequest(BaseModel):
 
 
 class ChatRequest(BaseModel):
+    scheduled_for: AwareDatetime | None = Field(default=None, strict=False)
     action: ProposedAction | None = None
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     session_id: UUID = Field(strict=False)

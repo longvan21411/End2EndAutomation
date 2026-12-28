@@ -1,0 +1,163 @@
+import { useState } from "react";
+import { FlaskConical, Play } from "lucide-react";
+import { Trace } from "./agent-monitor";
+import {
+    locationOf,
+    type Match,
+    errorText,
+    type Api,
+    type Workflow,
+} from "./api";
+
+type Result = Workflow & {
+    evidence: Match[];
+    elapsed_ms: number;
+    configuration_version: string;
+    failure?: string;
+    usage: { provider: string; total: number | null; missing: number }[];
+};
+
+export function Playground({
+    api,
+    id,
+    draft,
+    creating = false,
+    issue,
+    blocked,
+    onBusy,
+}: {
+    api: Api;
+    id: string;
+    draft?: object;
+    creating?: boolean;
+    issue?: string;
+    blocked?: boolean;
+    onBusy?: (running: boolean) => void;
+}) {
+    const [prompt, setPrompt] = useState("");
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [last, setLast] = useState<{ run: Result; configuration: string }>();
+    const configuration = JSON.stringify({ agent_id: id, draft, creating });
+    async function test() {
+        if (busy || blocked || issue || !prompt.trim()) return;
+        setBusy(true);
+        onBusy?.(true);
+        setError("");
+        setLast(undefined);
+        try {
+            const result = await api.request<Result>(
+                "/agents/playground",
+                "POST",
+                {
+                    agent_id: id,
+                    draft,
+                    creating,
+                    prompt: prompt.trim(),
+                },
+                crypto.randomUUID(),
+            );
+            setLast({
+                run: {
+                    ...result,
+                    agent_id: id,
+                    playground: true,
+                    prompt: prompt.trim(),
+                },
+                configuration,
+            });
+        } catch (e) {
+            setError(errorText(e));
+        } finally {
+            setBusy(false);
+            onBusy?.(false);
+        }
+    }
+    const run = last?.run;
+    return (
+        <details className="playground">
+            <summary>
+                <FlaskConical size={17} /> Playground ·{" "}
+                {draft ? "Test draft" : "Test saved configuration"}
+            </summary>
+            <p>
+                Each test starts an isolated conversation. The system saves the
+                prompt, result and logs. Real model and embedding calls count
+                toward usage. Testing leaves Chat and published settings
+                unchanged.
+            </p>
+            <label>
+                Test prompt
+                <textarea
+                    rows={3}
+                    maxLength={8000}
+                    disabled={busy}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder="Ask a question to test this agent"
+                />
+            </label>
+            {issue && <p className="evidence-note">{issue}</p>}
+            <button
+                type="button"
+                className="primary"
+                disabled={busy || blocked || !!issue || !prompt.trim()}
+                onClick={test}
+            >
+                <Play size={15} />
+                {busy ? "Running test…" : "Run test"}
+            </button>
+            {error && <p role="alert">{error}</p>}
+            {run && (
+                <section
+                    className="agent-monitor"
+                    aria-label="Playground result"
+                >
+                    <h3>Test result · {run.status}</h3>
+                    {last.configuration !== configuration && (
+                        <p className="evidence-note">
+                            Configuration changed since this run. Test again to
+                            evaluate the current draft.
+                        </p>
+                    )}
+                    <small>
+                        Version {run.configuration_version.slice(0, 8)} ·{" "}
+                        {run.elapsed_ms.toLocaleString()} ms elapsed
+                    </small>
+                    {run.failure && <p role="alert">{run.failure}</p>}
+                    <div className="skill-list">
+                        {!run.usage.length && (
+                            <small>No model or embedding calls recorded.</small>
+                        )}
+                        {run.usage.map((row) => (
+                            <code key={row.provider}>
+                                {row.provider} ·{" "}
+                                {row.total === null
+                                    ? "Usage unavailable"
+                                    : row.total.toLocaleString() + " tokens"}
+                                {row.missing > 0 && row.total !== null
+                                    ? " (partial)"
+                                    : ""}
+                            </code>
+                        ))}
+                    </div>
+                    {run.evidence.length > 0 && (
+                        <details className="source-preview">
+                            <summary>
+                                Retrieved document excerpts (
+                                {run.evidence.length})
+                            </summary>
+                            {run.evidence.map((hit, i) => (
+                                <blockquote key={i}>
+                                    <strong>{locationOf(hit.citation)}</strong>
+                                    <p>{hit.excerpt}</p>
+                                </blockquote>
+                            ))}
+                        </details>
+                    )}
+                    <Trace api={api} run={run} />
+                </section>
+            )}
+        </details>
+    );
+}

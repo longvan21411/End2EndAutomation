@@ -1,4 +1,9 @@
-export type Session = { session_id: string; title: string };
+export type Session = {
+    agent_id?: string;
+    configuration_version?: string | null;
+    session_id: string;
+    title: string;
+};
 export type Citation = {
     source: string;
     page?: number;
@@ -7,6 +12,11 @@ export type Citation = {
     line_end?: number;
 };
 export type Message = {
+    usage?: {
+        input_tokens: number;
+        output_tokens: number;
+        total_tokens: number;
+    } | null;
     message_id: string;
     role: string;
     content: string;
@@ -18,42 +28,78 @@ export type Message = {
         result: unknown;
     }[];
 };
+export type ChatResult =
+    | ({ status: "completed"; answer: string } & Pick<
+          Message,
+          "message_id" | "citations" | "tools_used" | "usage"
+      >)
+    | { status: "awaiting_approval" | "rejected" };
 export type DocumentRow = {
+    projects?: string[];
+    project_ids?: string[];
     document_id: string;
     source: string;
     scope: string;
     status: string;
     chunk_count: number;
+    embedding_tokens?: number | null;
     revision: number;
+    updated_at: string;
+    error?: string | null;
+    duplicate?: boolean;
+    preview?: {
+        ordinal: number;
+        excerpt: string;
+        locator: Omit<Citation, "source">;
+    }[];
 };
 export type Match = { excerpt: string; citation: Citation };
 export type Workflow = {
+    playground?: boolean;
+    scheduled_for?: string | null;
+    agent_id?: string;
     workflow_id: string;
     session_id: string;
     status: string;
     step: string;
     created_at: string;
+    prompt?: string;
+    roles?: string[];
+    issues?: { code: string }[];
+    result?: {
+        answer?: string;
+        citations?: Citation[];
+        retrieval?: { searches?: { references?: Citation[] }[] };
+    };
+    attempts?: number;
     pending_action?: { action_id: string; arguments: { title: string } };
 };
 export type AgentEvent = {
     event_id: string;
+    created_at: string;
+    agent_io?: {
+        input: Record<string, unknown>;
+        output: Record<string, unknown>;
+    } | null;
     role: string;
     step: string;
     outcome: string;
     duration_ms: number;
     usage?: { total_tokens: number };
 };
-export type Status = { status: string; components: Record<string, string> };
 type Page<T> = { items: T[]; next_cursor: string | null };
 
-export function service(token: string) {
+export function service(tab: string, expired: () => void) {
     async function request<T>(
         path: string,
         method = "GET",
         data?: object,
         key?: string,
+        token?: string,
+        onRequestId?: (id: string) => void,
     ): Promise<T> {
-        const headers = new Headers({ Authorization: "Bearer " + token });
+        const headers = new Headers({ "X-AI-Tab": tab });
+        if (token) headers.set("Authorization", "Bearer " + token);
         if (key) headers.set("Idempotency-Key", key);
         const file = data instanceof FormData;
         if (data && !file) headers.set("Content-Type", "application/json");
@@ -63,14 +109,24 @@ export function service(token: string) {
             body: file ? data : JSON.stringify(data),
             redirect: "error",
             cache: "no-store",
-            signal: AbortSignal.timeout(180000),
+            signal: AbortSignal.timeout(
+                path.startsWith("/system-logs/") ||
+                    path === "/monitor" ||
+                    path === "/mcp/servers"
+                    ? 15000
+                    : 180000,
+            ),
         });
+        const requestId = response.headers.get("X-Request-ID");
+        if (requestId) onRequestId?.(requestId);
         if (response.status === 204) return undefined as T;
         const body = await response.json().catch(() => null);
         if (!response.ok || !body) {
-            if (response.status === 401)
+            if (response.status === 401) {
+                if (!token) expired();
                 throw Error("Access denied. Check your individual token.");
-            if (response.status === 403)
+            }
+            if (response.status === 403 && body?.error?.code !== "agent_denied")
                 throw Error(
                     "Access denied. This action requires additional permissions.",
                 );
@@ -96,6 +152,13 @@ export function service(token: string) {
     return { request, list };
 }
 export type Api = ReturnType<typeof service>;
+
+export async function inspectWorkflow(api: Api, id: string) {
+    const path = "/workflows/" + id;
+    const workflow = await api.request<Workflow>(path);
+    const events = await api.list<AgentEvent>(path + "/history");
+    return { workflow, events };
+}
 export function locationOf(c: Citation) {
     return (
         c.source +

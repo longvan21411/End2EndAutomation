@@ -18,6 +18,8 @@ def build_client(settings: BMFSettings):
         "max_retries": settings.max_retries,
         "use_responses_api": False,
     }
+    if settings.max_tokens is not None:
+        options["max_tokens"] = settings.max_tokens
     if settings.compatible:
         return ChatOpenAI(
             base_url=endpoint.removesuffix("/chat/completions"),
@@ -42,6 +44,7 @@ def infer(
     *,
     allowed=None,
     grounded=False,
+    instructions="",
     origin="http://127.0.0.1:5177",
 ) -> InferenceResponse:
     from .prompts import inference_prompt
@@ -56,7 +59,9 @@ def infer(
     else:
         from .agent import run_chat
 
-        answer, usage, summaries = run_chat(client, prompt, history, allowed, grounded, origin)
+        answer, usage, summaries = run_chat(
+            client, prompt, history, allowed, grounded, origin, settings.deployment, instructions
+        )
     if not isinstance(answer, str) or not answer.strip() or "\x00" in answer:
         raise ValueError("Missing answer")
     return InferenceResponse(

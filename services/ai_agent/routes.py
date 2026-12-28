@@ -1,16 +1,23 @@
 import base64
 import hmac
 import json
+import re
+from datetime import UTC, datetime, timedelta
 from functools import partial, wraps
+from time import monotonic
 from uuid import UUID
 
 import psycopg
 from flask import Blueprint, current_app, g, request
+from itsdangerous import BadSignature, TimestampSigner
 from pydantic import ValidationError
 from werkzeug.exceptions import RequestEntityTooLarge
 
 from observability import ai
 
+from . import monitoring
+from .agents import registry
+from .agents.system import planner
 from .config import BMFSettings, load_config
 from .core.llm import build_client, infer
 from .limits import RateLimit
@@ -24,7 +31,17 @@ from .schemas import (
     SearchRequest,
     SessionRequest,
 )
-from .storage import chat, documents, memory
+from .storage import (
+    agent_versions,
+    chat,
+    documents,
+    explorer,
+    management,
+    memory,
+    meter,
+    token_report,
+    traces,
+)
 from .storage.database import connect
 from .workflows import graph, review, store
 
@@ -39,6 +56,7 @@ def configure(state):
 
 
 def error(status, code, message, retryable=False):
+    g.ai_error_code = code
     return {
         "error": {
             "code": code,
@@ -49,28 +67,66 @@ def error(status, code, message, retryable=False):
     }, status
 
 
+WEB_SESSION_SECONDS = 8 * 60 * 60
+
+
+def web_signer(subject, token):
+    return TimestampSigner(token, salt=f"ai-web-session-v1:{subject}")
+
+
+@ai_agent_bp.route("/web-session", methods=["POST", "DELETE"])
+def web_session():
+    if not g.web_tab or not g.get("ai_subject"):
+        return error(403, "forbidden", "An individual connection is required.")
+    response = current_app.response_class(status=204)
+    options = {
+        "path": "/api/ai-agent",
+        "httponly": True,
+        "samesite": "Strict",
+        "secure": request.is_secure,
+    }
+    name = "ai_session_" + g.web_tab
+    if request.method == "DELETE":
+        response.delete_cookie(name, **options)
+    else:
+        # Only an individual bearer token can start a session or reset its lifetime.
+        if not request.authorization:
+            return error(403, "forbidden", "Connect with your individual token.")
+        signer = web_signer(g.ai_subject, request.authorization.token)
+        response.set_cookie(name, signer.sign(g.web_tab).decode(), **options)
+    return response
+
+
+def configured_users(shared):
+    users = json.loads(current_app.config["AI_AGENT_USER_TOKENS"])
+    if (
+        not isinstance(users, dict)
+        or any(
+            not name.strip()
+            or "\x00" in name
+            or not isinstance(token, str)
+            or not token.strip()
+            or token == shared
+            for name, token in users.items()
+        )
+        or len(set(users.values())) != len(users)
+    ):
+        raise ValueError
+    return users
+
+
 @ai_agent_bp.before_request
 def authenticate():
     shared = current_app.config["AI_AGENT_TOKEN"] or ""
     try:
-        users = json.loads(current_app.config["AI_AGENT_USER_TOKENS"])
-        if (
-            not isinstance(users, dict)
-            or any(
-                not name.strip()
-                or "\x00" in name
-                or not isinstance(token, str)
-                or not token.strip()
-                or token == shared
-                for name, token in users.items()
-            )
-            or len(set(users.values())) != len(users)
-        ):
-            raise ValueError
+        users = configured_users(shared)
     except (ValueError, TypeError):
         return error(503, "auth_unconfigured", "Check AI user credentials.")
     if not shared.strip() and not users:
         return error(503, "auth_unconfigured", "AI service access is not configured.")
+    # Require a custom header on every cookie-authenticated request, including reads.
+    tab = request.headers.get("X-AI-Tab", "")
+    g.web_tab = tab if re.fullmatch(r"[a-f0-9]{32}", tab) else None
     auth = request.authorization
     if auth and auth.type == "bearer" and auth.token:
         supplied = auth.token.encode()
@@ -80,19 +136,48 @@ def authenticate():
                 return
         if shared.strip() and hmac.compare_digest(supplied, shared.encode()):
             return
+    elif "Authorization" not in request.headers and g.web_tab:
+        cookie = request.cookies.get("ai_session_" + g.web_tab)
+        if cookie:
+            for subject, token in users.items():
+                try:
+                    value = web_signer(subject, token).unsign(cookie, max_age=WEB_SESSION_SECONDS)
+                except BadSignature:
+                    continue
+                if value == g.web_tab.encode():
+                    g.ai_subject = subject
+                    return
     body, status = error(401, "unauthorized", "A valid bearer token is required.")
     return body, status, {"WWW-Authenticate": "Bearer"}
 
 
 @ai_agent_bp.before_request
 def limits():
+    if g.get("ai_subject") and request.endpoint not in {
+        "ai_agent.request_traces",
+        "ai_agent.system_logs",
+        "ai_agent.explore",
+        "ai_agent.token_dashboard",
+        "ai_agent.token_detail",
+    }:
+        g.ai_access_log = traces.record
     if request.endpoint != "ai_agent.upload_document":
         request.max_content_length = 128 * 1024
-    if request.method in {"POST", "DELETE", "PUT"} or request.endpoint == "ai_agent.mcp_listing":
+    if request.method in {"POST", "DELETE", "PUT"} or request.endpoint in {
+        "ai_agent.mcp_listing",
+        "ai_agent.monitor",
+    }:
         wait = current_app.extensions["ai_limit"].check(g.get("ai_subject"))
         if wait:
             body, status = error(429, "rate_limit", "Too many requests. Retry later.", True)
             return body, status, {"Retry-After": str(wait)}
+
+
+@ai_agent_bp.teardown_request
+def close_database(exc):
+    db = g.pop("trace_db", None)
+    if db is not None:
+        db.close()
 
 
 @ai_agent_bp.errorhandler(RequestEntityTooLarge)
@@ -127,6 +212,35 @@ def status():
             "mcp": "unchecked",
         },
     }
+
+
+@ai_agent_bp.get("/monitor")
+def monitor():
+    if not g.get("ai_subject"):
+        return error(403, "user_required", "An individual credential is required.")
+    if request.args:
+        return error(400, "invalid_request", "Unexpected query parameters.")
+    # Don't retry a failed database connection in the access log hook.
+    g.trace_db = None
+
+    def postgres():
+        options = current_app.config["AI_DATABASE"]
+        if not options.get("password"):
+            return "unconfigured"
+        g.trace_db = connect(options)
+        row = g.trace_db.execute("SELECT 1 AS ok").fetchone()
+        return "healthy" if row["ok"] == 1 else "failed"
+
+    result = monitoring.snapshot(postgres, current_app.config["AI_RAG"], settings() is not None)
+    if result["checks"]["postgresql"]["state"] == "healthy":
+        try:
+            result["agents"] = {
+                "registered": len(registry.SYSTEM),
+                "available": len(assistants(g.trace_db)),
+            }
+        except (AgentConfigError, psycopg.Error):
+            result["agents"] = None
+    return result
 
 
 @ai_agent_bp.get("/mcp/servers")
@@ -164,11 +278,26 @@ def inference():
     return invoke(payload.prompt)
 
 
-def invoke(prompt, history=(), *, allowed=None, grounded=False):
+def invoke(
+    prompt,
+    history=(),
+    *,
+    allowed=None,
+    grounded=False,
+    instructions="",
+    timeout_cap=120,
+    scheduled=False,
+):
     config = settings()
     if config is None:
-        return error(503, "bmf_unconfigured", "Check the BMF configuration.")
+        # A persistent chat can resume after an operator restores the provider settings.
+        return error(503, "bmf_unconfigured", "Check the BMF configuration.", allowed is not None)
 
+    config = config.model_copy(update={"timeout_seconds": min(config.timeout_seconds, timeout_cap)})
+    if scheduled:
+        config = config.model_copy(
+            update={"max_tokens": min(1024, config.max_tokens or 1024), "max_retries": 0}
+        )
     import openai
 
     factory = current_app.config.get("BMF_CLIENT_FACTORY", build_client)
@@ -180,6 +309,7 @@ def invoke(prompt, history=(), *, allowed=None, grounded=False):
             history,
             allowed=allowed,
             grounded=grounded,
+            instructions=instructions,
             origin=current_app.config["AI_CATALOG_ORIGIN"],
         ).model_dump()
         if result["usage"]:
@@ -221,8 +351,20 @@ def owned(view=None, *, schema=None):
         except ValueError:
             return error(400, "invalid_request", "Check the request fields and pagination.")
         try:
-            with connect(current_app.config["AI_DATABASE"]) as db:
-                return view(db, chat.principal(db, g.ai_subject), **kwargs)
+            # Keep this request's connection through the access-log hook.
+            g.trace_db = None
+            db = g.trace_db = connect(current_app.config["AI_DATABASE"])
+            owner = g.trace_owner = chat.principal(db, g.ai_subject)
+            with meter.collect(db, owner, g.request_id, request.endpoint.split(".")[-1]):
+                return view(db, owner, **kwargs)
+        except AgentDenied:
+            return error(
+                403,
+                "agent_denied",
+                "Agent, source or action unavailable. Start a new chat with an available agent.",
+            )
+        except AgentConfigError:
+            return error(503, "agent_configuration", "Check AI_USER_AGENTS configuration.")
         except store.Missing:
             return error(404, "not_found", "Workflow not found.")
         except memory.Ineligible:
@@ -253,6 +395,8 @@ def owned(view=None, *, schema=None):
 def page():
     args = request.args
     allowed = {"limit", "cursor"}
+    if request.endpoint == "ai_agent.request_traces":
+        allowed = {"selected"}
     if request.endpoint == "ai_agent.list_workflows":
         allowed.add("status")
     if set(args) - allowed or any(len(args.getlist(k)) != 1 for k in args):
@@ -280,10 +424,174 @@ def collection(rows, limit, field):
     return {"items": [serialize(row) for row in rows[:limit]], "next_cursor": cursor}
 
 
+class AgentDenied(Exception):
+    pass
+
+
+class AgentConfigError(Exception):
+    pass
+
+
+def agent_directory(db):
+    try:
+        return management.directory(db, current_app.config.get("AI_USER_AGENTS"))
+    except ValueError as exc:
+        raise AgentConfigError from exc
+
+
+def assistants(db):
+    return management.available(agent_directory(db), g.ai_subject)
+
+
+def agent_admin():
+    return g.ai_subject in {
+        s.strip() for s in current_app.config["AI_AGENT_ADMINS"].split(",") if s.strip()
+    }
+
+
+@ai_agent_bp.get("/agents/management")
+@owned
+def manage_agents(db, owner, **kwargs):
+    return management.describe(
+        db, owner, agent_directory(db), g.ai_subject, agent_admin(), repository_access()
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/monitor/<any(sessions,workflows,tokens):section>")
+@owned
+def agent_monitor(db, owner, identifier, section, cursor, limit):
+    if identifier not in assistants(db):
+        raise AgentDenied
+    if section == "sessions":
+        rows = chat.sessions(db, owner, cursor, limit + 1, agent_id=identifier)
+        return collection(rows, limit, "session_id")
+    if section == "workflows":
+        rows = store.listing(db, owner, None, cursor, limit + 1, agent_id=identifier)
+        return collection(rows, limit, "workflow_id")
+    return {"items": token_report.agent_usage(db, owner, identifier), "next_cursor": None}
+
+
+@ai_agent_bp.get("/agents/<identifier>/versions")
+@ai_agent_bp.get("/agents/<identifier>/versions/<int:revision>")
+@owned
+def agent_versions_view(db, owner, identifier, cursor, limit, revision=None):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        current = management.editable(db, current_app.config.get("AI_USER_AGENTS"), identifier)
+    except PermissionError:
+        raise AgentDenied from None
+    if revision is None:
+        rows = management.revisions(db, identifier, cursor, limit + 1)
+        return collection(rows, limit, "entry_id")
+    if revision <= current[2]:
+        entry = management.snapshot(db, identifier, revision)
+        if entry:
+            return entry
+    return error(404, "revision_missing", "Saved revision not found.")
+
+
+@ai_agent_bp.post("/agents/<identifier>/restore")
+@owned(schema=management.Restore)
+def restore_agent(db, owner, identifier, payload):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        revision = management.restore(
+            db,
+            current_app.config.get("AI_USER_AGENTS"),
+            owner,
+            repository_access(),
+            identifier,
+            payload,
+        )
+    except PermissionError:
+        return error(403, "agent_denied", "This agent or a required document is unavailable.")
+    except chat.Conflict:
+        return error(
+            409, "agent_conflict", "Agent changed. Refresh Agent Management and compare again."
+        )
+    except ValueError:
+        return error(
+            400,
+            "invalid_revision",
+            "Choose an earlier saved revision compatible with current skills and sources.",
+        )
+    return {"id": identifier, "revision": revision, "restored_from": payload.target}
+
+
+@ai_agent_bp.post("/agents")
+@ai_agent_bp.put("/agents/<identifier>")
+@owned(schema=management.Change)
+def save_agent(db, owner, payload, identifier=None):
+    if not agent_admin():
+        return error(403, "forbidden", "Agent administrator permission is required.")
+    if identifier is not None and identifier != payload.profile.id:
+        return error(400, "invalid_request", "Agent IDs cannot be renamed.")
+    try:
+        management.save(
+            db,
+            current_app.config.get("AI_USER_AGENTS"),
+            owner,
+            repository_access(),
+            payload,
+            identifier is None,
+        )
+    except PermissionError:
+        return error(403, "forbidden", "This profile or source cannot be assigned.")
+    except chat.Conflict:
+        return error(
+            409, "agent_conflict", "Agent already exists or changed. Refresh and try again."
+        )
+    except ValueError:
+        return error(400, "invalid_request", "Check the agent configuration and access list.")
+    return {"id": payload.profile.id}, 201 if identifier is None else 200
+
+
+def session_agent(db, owner, sid):
+    row = db.execute(
+        "SELECT agent_id,agent_version,configuration_version,playground FROM ai_sessions "
+        "WHERE owner_id=%s AND session_id=%s",
+        (owner, sid),
+    ).fetchone()
+    if not row:
+        raise chat.MissingSession
+    if row["playground"]:
+        raise AgentDenied
+    agent = assistants(db).get(row["agent_id"])
+    if (
+        agent
+        and agent.id == "general"
+        and row["configuration_version"] == registry.ORIGINAL_GENERAL.configuration_version
+    ):
+        agent = registry.ORIGINAL_GENERAL
+    if (
+        not agent
+        or agent.version != row["agent_version"]
+        or (
+            row["configuration_version"]
+            and row["configuration_version"] != agent.configuration_version
+        )
+    ):
+        raise AgentDenied
+    return agent
+
+
+@ai_agent_bp.get("/agents")
+@owned
+def agent_catalog(db, owner, **kwargs):
+    return management.chat_catalog(db, owner, repository_access(), assistants(db))
+
+
 @ai_agent_bp.post("/sessions")
 @owned(schema=SessionRequest)
 def create_session(db, owner, payload):
-    return serialize(chat.create(db, owner, payload.title)), 201
+    agent = assistants(db).get(payload.agent_id)
+    if not agent:
+        raise AgentDenied
+    row = agent_versions.create_session(db, owner, payload.title, agent)
+    g.trace_session = row["session_id"]
+    return serialize(row), 201
 
 
 @ai_agent_bp.get("/sessions")
@@ -296,6 +604,7 @@ def list_sessions(db, owner, cursor, limit):
 @owned
 def get_session(db, owner, sid, cursor, limit):
     result = serialize(chat.session(db, owner, sid))
+    g.trace_session = sid
     rows = chat.messages(db, owner, sid, cursor, limit + 1)
     for row in rows:
         filter_references(db, owner, row)
@@ -352,6 +661,113 @@ def filter_references(db, owner, row):
             attempt["references"] = retrieve.visible(db, owner, repo, attempt["references"])
 
 
+def schedule_allowed(subject):
+    return subject in {
+        s.strip() for s in current_app.config["AI_SCHEDULED_SUBJECTS"].split(",") if s.strip()
+    }
+
+
+def effective_payload(agent, payload):
+    if agent.id != "general":
+        if not agent.sources:
+            return payload.model_copy(update={"use_documents": False})
+        if not agent.can("tool", "chat"):
+            return payload.model_copy(update={"use_documents": True})
+    return payload
+
+
+def require_specialist(agent, payload, history):
+    if (
+        not schedule_allowed(g.ai_subject)
+        or payload.action
+        or planner.route(effective_payload(agent, payload), history, agent)["plan"] != "specialist"
+    ):
+        raise AgentDenied
+
+
+def playground_profile(db, owner, payload):
+    if not payload.draft:
+        agent = assistants(db).get(payload.agent_id)
+        if not agent or payload.creating:
+            raise AgentDenied
+        return agent
+
+    agent = payload.draft.profile
+    if agent.id != payload.agent_id:
+        raise ValueError
+    current = management.validate_change(
+        db,
+        current_app.config.get("AI_USER_AGENTS"),
+        owner,
+        repository_access(),
+        payload.draft,
+        payload.creating,
+    )
+    # Editing an access list cannot confer access to a restricted project's data.
+    for profile in [agent, current[0]] if current else [agent]:
+        if profile.subjects is not None and g.ai_subject not in profile.subjects:
+            raise AgentDenied
+    return agent
+
+
+@ai_agent_bp.post("/agents/playground")
+@owned(schema=management.Playground)
+def playground(db, owner, payload):
+    if not agent_admin():
+        raise AgentDenied
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply a unique idempotency key for the test.")
+    started = monotonic()
+    with db.transaction():
+        try:
+            agent = playground_profile(db, owner, payload)
+        except PermissionError:
+            raise AgentDenied from None
+        except ValueError:
+            return error(
+                400, "invalid_request", "Check the agent, access list and document skills."
+            )
+        session = agent_versions.create_session(db, owner, "Playground · " + agent.name, agent)
+        sid = session["session_id"]
+        db.execute("UPDATE ai_sessions SET playground=true WHERE session_id=%s", (sid,))
+        turn = ChatRequest(session_id=sid, message=payload.prompt)
+        row, _ = store.begin(db, owner, turn, key)
+
+    # Only this authenticated request may execute the validated draft. No action,
+    # scheduling, follow-up turn or background retry can use a stored snapshot.
+    evidence = {}
+    response = advance(db, row, turn, playground_agent=agent, evidence=evidence)
+    result = {
+        "workflow_id": row["workflow_id"],
+        "session_id": sid,
+        "configuration_version": agent.configuration_version,
+        "elapsed_ms": round((monotonic() - started) * 1000),
+        "evidence": list(evidence.values()),
+    }
+    if isinstance(response, tuple) and "error" in response[0]:
+        db.execute(
+            "UPDATE ai_workflows SET status='failed',draft=NULL,updated_at=now() "
+            "WHERE workflow_id=%s AND status='running'",
+            (row["workflow_id"],),
+        )
+        result["failure"] = response[0]["error"]["message"]
+    finished = store.get(db, owner, row["workflow_id"])
+    result.update(
+        status=finished["status"],
+        step=finished["step"],
+        created_at=finished["created_at"].isoformat(),
+    )
+    result["usage"] = db.execute(
+        """SELECT provider,sum(total_tokens)::bigint AS total,
+            count(*) FILTER (WHERE total_tokens IS NULL) AS missing
+            FROM ai_agent_token_usage WHERE owner_id=%s AND workflow_id=%s
+            AND usage_source <> 'step' GROUP BY provider ORDER BY provider""",
+        (owner, row["workflow_id"]),
+    ).fetchall()
+    return result
+
+
 @ai_agent_bp.post("/chat")
 @owned(schema=ChatRequest)
 def submit_chat(db, owner, payload):
@@ -363,9 +779,24 @@ def submit_chat(db, owner, payload):
         or (payload.use_documents and payload.source in decision.PERSONAL)
     ):
         return error(400, "invalid_request", "Conflicting retrieval options.")
+    agent = session_agent(db, owner, payload.session_id)
+    if not agent.permits(payload):
+        raise AgentDenied
+    if payload.scheduled_for:
+        if not key or payload.scheduled_for > datetime.now(UTC) + timedelta(days=7):
+            return error(
+                400, "invalid_schedule", "Supply an idempotency key and a time within seven days."
+            )
+        require_specialist(agent, payload, chat.history(db, owner, payload.session_id))
     row, reply = store.begin(db, owner, payload, key)
     if row is None:
         return completed(db, owner, payload.session_id, reply, None)
+    if row["scheduled_for"] and row["status"] == "running":
+        traces.started(row)
+        return {
+            **{k: row[k] for k in ("workflow_id", "session_id", "status", "step")},
+            "scheduled_for": row["scheduled_for"].isoformat(),
+        }, 202
     return advance(db, row, payload)
 
 
@@ -407,8 +838,11 @@ def workflow_result(db, row):
     return completed(db, row["owner_id"], row["session_id"], store.response(db, row), wid)
 
 
-def advance(db, row, payload=None):
+def advance(db, row, payload=None, *, background=False, playground_agent=None, evidence=None):
     from .tools.registry import permissions
+
+    if not background:
+        traces.started(row)
 
     if row["status"] != "running":
         return workflow_result(db, row)
@@ -427,32 +861,120 @@ def advance(db, row, payload=None):
         return error(403, "forbidden", "Approver permission is required.")
     allowed = permissions(current_app.config["AI_AGENT_TOOL_PERMISSIONS"], g.ai_subject)
 
+    agent = playground_agent or session_agent(db, owner, sid)
+    if not agent.permits(payload):
+        raise AgentDenied
+    repo = agent.can("research", "repository") and repository_access()
+    history = chat.history(db, owner, sid)
+    if background:
+        if not row["scheduled_for"] or item:
+            raise AgentDenied
+        require_specialist(agent, payload, history)
+    payload = effective_payload(agent, payload)
+
     def lookup(source, query):
+        if source != "documents" and source not in agent.sources:
+            return []
+        if source == "documents" and "knowledge" not in agent.sources:
+            source = "repository"
+        if agent.id != "general" and not agent.documents:
+            return []
         if source in decision.PERSONAL:
             return memory.recall(db, rag_options(), owner, source, query, payload.top_k)
-        return retrieve.search(
-            db, rag_options(), owner, repository_access(), query, payload.top_k, source
+        matches = retrieve.search(
+            db,
+            rag_options(),
+            owner,
+            repo,
+            query,
+            payload.top_k,
+            source,
+            documents=None if agent.id == "general" else set(agent.documents),
         )
+        if evidence is not None:
+            for match in matches:
+                ref = match["citation"]
+                evidence[(ref["document_id"], ref["revision"], ref["chunk_id"])] = {
+                    "citation": ref,
+                    "excerpt": match["excerpt"],
+                }
+        return matches
 
     try:
+        row["request_id"] = g.request_id
         row = graph.run(
             db,
             row,
             payload,
-            chat.history(db, owner, sid),
+            history,
             lookup,
-            invoke,
+            partial(
+                invoke,
+                instructions=agent.instructions,
+                timeout_cap=agent.model_timeout_seconds,
+                scheduled=background,
+            ),
             allowed,
-            repository_access(),
+            repo,
+            agent,
             current_app._get_current_object(),
         )
+    except graph.ContractFailure:
+        body, status = error(502, "agent_contract", "Invalid agent data. The workflow stopped.")
+        body["error"]["workflow_id"] = row["workflow_id"]
+        return body, status
+    except (TimeoutError, ingest.Unavailable) as exc:
+        timed_out = isinstance(exc, TimeoutError)
+        body, status = error(
+            504 if timed_out else 503,
+            "agent_timeout" if timed_out else "rag_unavailable",
+            "Agent timed out." if timed_out else "Document storage or indexing unavailable.",
+            row["attempts"] + 1 < agent.max_attempts,
+        )
+        body["error"]["workflow_id"] = row["workflow_id"]
+        return body, status
     except graph.InferenceFailure as exc:
         body, status = exc.response
         body["error"]["workflow_id"] = row["workflow_id"]
-        if row["attempts"] + 1 >= graph.MAX_ATTEMPTS:
+        if row["attempts"] + 1 >= agent.max_attempts:
             body["error"]["retryable"] = False
         return body, status
     return workflow_result(db, row)
+
+
+@ai_agent_bp.get("/system-logs/<uuid:wid>")
+@owned
+def system_logs(db, owner, wid, **kwargs):
+    from .storage.system_logs import timeline
+
+    row = store.get(db, owner, wid)
+    return {
+        "workflow_id": wid,
+        "status": row["status"],
+        "items": [serialize(item) for item in timeline(db, row)],
+    }
+
+
+@ai_agent_bp.get("/traces")
+@owned
+def request_traces(db, owner, cursor, limit):
+    rows = traces.recent(db, owner)
+    selected = request.args.get("selected")
+    if selected:
+        focus = next((r for r in rows if r["request_id"] == selected), None)
+    else:
+        focus = next(
+            (r for r in rows if r["workflow_id"] and r["method"] == "POST"),
+            rows[0] if rows else None,
+        )
+    events = []
+    if focus and focus["workflow_id"]:
+        events = store.history(db, owner, focus["workflow_id"], None, 100)
+    return {
+        "items": [serialize(row) for row in rows],
+        "selected": focus["request_id"] if focus else None,
+        "events": [serialize(event) for event in events],
+    }
 
 
 @ai_agent_bp.get("/workflows")
@@ -475,7 +997,10 @@ def list_workflows(db, owner, cursor, limit):
 @owned
 def workflow_detail(db, owner, wid, **kwargs):
     row = store.get(db, owner, wid)
+    g.trace_session, g.trace_workflow = row["session_id"], wid
     result = {k: row[k] for k in ("workflow_id", "session_id", "status", "step", "attempts")}
+    if row["scheduled_for"]:
+        result["scheduled_for"] = row["scheduled_for"].isoformat()
     result["issues"] = []
     if row["status"] == "awaiting_approval":
         result["pending_action"] = review.public(review.action(db, wid))
@@ -483,21 +1008,35 @@ def workflow_detail(db, owner, wid, **kwargs):
         result["result"] = workflow_result(db, row)
         result["issues"] = result["result"]["issues"]
     elif row["status"] == "failed":
-        result["issues"] = [{"code": "retry_limit"}]
+        result["issues"] = [
+            {"code": row["step"] if row["step"] in ("cancelled", "revoked") else "retry_limit"}
+        ]
     return result
 
 
 @ai_agent_bp.get("/workflows/<uuid:wid>/history")
 @owned
 def workflow_history(db, owner, wid, cursor, limit):
-    return collection(store.history(db, owner, wid, cursor, limit + 1), limit, "event_id")
+    rows = store.history(db, owner, wid, cursor, limit + 1)
+    g.trace_session, g.trace_workflow = store.get(db, owner, wid)["session_id"], wid
+    return collection(rows, limit, "event_id")
+
+
+@ai_agent_bp.delete("/workflows/<uuid:wid>/schedule")
+@owned
+def cancel_schedule(db, owner, wid):
+    row = store.locked(db, owner, wid)
+    if not row["scheduled_for"] or row["status"] != "running":
+        raise chat.Conflict
+    store.stop_scheduled(db, row, "cancelled")
+    return "", 204
 
 
 @ai_agent_bp.post("/workflows/<uuid:wid>/retry")
 @owned
 def retry_workflow(db, owner, wid):
     row = store.locked(db, owner, wid)
-    if row["status"] != "running" or request.content_length:
+    if row["scheduled_for"] or row["status"] != "running" or request.content_length:
         raise chat.Conflict
     return advance(db, row)
 
@@ -506,11 +1045,11 @@ def retry_workflow(db, owner, wid):
 @ai_agent_bp.post("/workflows/<uuid:wid>/reject", defaults={"choice": "reject"})
 @owned(schema=DecisionRequest)
 def decide_workflow(db, owner, wid, choice, payload):
-    from time import monotonic
-
     if not approver():
         return error(403, "forbidden", "Approver permission is required.")
     row = store.locked(db, owner, wid)
+    if not session_agent(db, owner, row["session_id"]).can("tool", "rename_session"):
+        raise AgentDenied
     key = request.headers.get("Idempotency-Key")
     if invalid_key(key):
         return error(400, "invalid_request", "Invalid idempotency key.")
@@ -570,20 +1109,30 @@ def upload_document(db, owner):
     if len(data) > ingest.MAX_BYTES:
         return error(413, "too_large", "Maximum file size is 20 MiB.")
     row, code = documents.index(db, rag_options(), owner, source, data)
-    return serialize(row), code
+    return serialize(documents.with_preview(db, row)), code
 
 
 @ai_agent_bp.get("/documents")
 @owned
 def list_documents(db, owner, cursor, limit):
     rows = documents.listing(db, owner, repository_access(), cursor, limit + 1)
+    profiles = assistants(db)
+    for row in rows:
+        assigned = [
+            a
+            for a in profiles.values()
+            if row["document_id"] in a.documents and row["scope"] in a.sources
+        ]
+        row["projects"] = [a.name for a in assigned]
+        row["project_ids"] = [a.id for a in assigned]
     return collection(rows, limit, "document_id")
 
 
 @ai_agent_bp.get("/documents/<uuid:did>")
 @owned
 def document_detail(db, owner, did, **kwargs):
-    return serialize(documents.detail(db, owner, repository_access(), did))
+    row = documents.detail(db, owner, repository_access(), did)
+    return serialize(documents.with_preview(db, row))
 
 
 @ai_agent_bp.post("/documents/<uuid:did>/reindex")
@@ -591,7 +1140,8 @@ def document_detail(db, owner, did, **kwargs):
 def reindex_document(db, owner, did):
     if request.content_length:
         raise ingest.InvalidDocument
-    return serialize(documents.reindex(db, rag_options(), owner, did))
+    row = documents.reindex(db, rag_options(), owner, did)
+    return serialize(documents.with_preview(db, row))
 
 
 @ai_agent_bp.delete("/documents/<uuid:did>")
@@ -610,3 +1160,53 @@ def search_documents(db, owner, payload):
             db, rag_options(), owner, repository_access(), payload.query, payload.top_k
         )
     }
+
+
+@ai_agent_bp.post("/data/explore")
+@owned(schema=explorer.Query)
+def explore(db, owner, payload):
+    admin = g.ai_subject in {s.strip() for s in current_app.config["AI_EXPLORER_ADMINS"].split(",")}
+    q = payload
+    options = rag_options()
+    repo = g.ai_subject in options.readers
+    try:
+        with db.transaction():
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            if q.mode == "catalog":
+                return explorer.catalog(db, options, owner, repo, admin)
+            if q.mode == "flow":
+                return explorer.flow(db, q, owner, admin, filter_references)
+            if q.mode == "integrity":
+                return explorer.integrity(db, q, options, owner, repo, admin)
+            if q.database == "chroma":
+                return explorer.vectors(db, q, options, owner, repo, admin)
+            if q.mode == "rows":
+                return explorer.table(db, q, owner, repo, admin)
+            raise ValueError
+    except PermissionError:
+        return error(403, "restricted", "This record is unavailable or restricted.")
+    except ValueError:
+        return error(400, "invalid_query", "Check the selected fields and filters.")
+    except (ingest.Unavailable, IndexError, KeyError):
+        return error(
+            503,
+            "chroma_unavailable",
+            "Could not read ChromaDB. Refresh the catalog and retry.",
+            True,
+        )
+
+
+@ai_agent_bp.post("/tokens/report")
+@owned(schema=token_report.Query)
+def token_dashboard(db, owner, payload):
+    if payload.start and payload.end and payload.start > payload.end:
+        return error(400, "invalid_request", "Start date must precede the end date.")
+    with db.transaction():
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        return token_report.report(db, owner, payload)
+
+
+@ai_agent_bp.get("/tokens/workflows/<uuid:identifier>")
+@owned
+def token_detail(db, owner, identifier, **kwargs):
+    return token_report.detail(db, owner, identifier)

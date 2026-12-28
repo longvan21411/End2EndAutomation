@@ -4,6 +4,7 @@ from observability import ai
 
 from ..rag.embeddings import Chroma, embed
 from ..rag.ingest import Unavailable
+from ..rag.retrieve import SearchResults
 from .chat import lock
 
 
@@ -59,6 +60,8 @@ def save(db, options, owner, mid, kind):
             """
         SELECT 1 FROM ai_messages u JOIN ai_messages a
           ON a.session_id=u.session_id AND a.sequence=u.sequence+1
+        JOIN ai_sessions s ON s.session_id=u.session_id AND s.agent_id='general'
+          AND NOT s.playground
         WHERE u.owner_id=%s AND u.message_id=%s AND u.role='user'
           AND a.role='assistant' AND length(u.content)<=500""",
             (owner, mid),
@@ -87,11 +90,12 @@ def active(db, owner, kind):
 def recall(db, options, owner, kind, query, k):
     keys = [r["vector_id"] for r in active(db, owner, kind)]
     if not keys:
-        return []
-    hits = Chroma(options, kind).query(keys, embed([query])[0], k)
+        return SearchResults()
+    vector = embed([query])[0]
+    hits = list(Chroma(options, kind).query(keys, vector, k))
     matches = [key for key, d in hits if 0 <= d <= options.max_distance]
     if not matches:
-        return []
+        return SearchResults((), len(vector), len(hits))
     rows = db.execute(
         """SELECT vector_id,message_id,session_id,content
         FROM ai_memory_entries JOIN ai_principals USING(owner_id)
@@ -100,15 +104,19 @@ def recall(db, options, owner, kind, query, k):
         (owner, kind, matches),
     )
     current = {r["vector_id"]: r for r in rows}
-    return [
-        {
-            "excerpt": current[key]["content"],
-            "citation": {
-                "kind": kind,
-                "message_id": str(current[key]["message_id"]),
-                "session_id": str(current[key]["session_id"]),
-            },
-        }
-        for key in matches
-        if key in current
-    ]
+    return SearchResults(
+        [
+            {
+                "excerpt": current[key]["content"],
+                "citation": {
+                    "kind": kind,
+                    "message_id": str(current[key]["message_id"]),
+                    "session_id": str(current[key]["session_id"]),
+                },
+            }
+            for key in matches
+            if key in current
+        ],
+        len(vector),
+        len(hits),
+    )

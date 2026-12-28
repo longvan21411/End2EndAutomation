@@ -82,9 +82,17 @@ def init_middleware(app):
             }
         }
         ms = round(duration_sec * 1000, 2)
-        logger.info(
-            f"{method} {path} {response.status_code} ({ms}ms)",
-            extra=extra,
+        message = f"{method} {path} {response.status_code} ({ms}ms)"
+        level = (
+            logging.ERROR
+            if g.get("trace_workflow") and response.status_code >= 400
+            else logging.INFO
         )
+        logger.log(level, message, extra=extra)
+
+        if sink := g.get("ai_access_log"):
+            sink(
+                {**extra["extra_fields"], "level": logging.getLevelName(level), "message": message}
+            )
 
         return response

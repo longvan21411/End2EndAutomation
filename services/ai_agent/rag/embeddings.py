@@ -9,6 +9,7 @@ import httpx2 as httpx
 
 from observability import ai
 
+from ..storage import meter
 from .ingest import Unavailable
 
 MODEL_NAME = "all-MiniLM-L6-v2"
@@ -22,9 +23,13 @@ def verified(path):
         return hashlib.file_digest(stream, "sha256").hexdigest() == SHA256
 
 
+def archive_path():
+    return Path.home() / ".cache" / "chroma" / "onnx_models" / MODEL_NAME / "onnx.tar.gz"
+
+
 def archive():
     # Reuse the notebook cache. Publish only a completely verified download.
-    path = Path.home() / ".cache" / "chroma" / "onnx_models" / MODEL_NAME / "onnx.tar.gz"
+    path = archive_path()
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=path.parent) as work:
@@ -61,6 +66,17 @@ def model():
 
 
 def embed(texts):
+    return embed_with_usage(texts)[0]
+
+
+def embed_with_usage(texts):
+    with meter.measure("MiniLM", MODEL_NAME) as usage:
+        vectors, count = _embed(texts)
+        usage.update(input_tokens=count, output_tokens=0, total_tokens=count)
+        return vectors, count
+
+
+def _embed(texts):
     import numpy as np
 
     try:
@@ -76,7 +92,8 @@ def embed(texts):
         # Mean pool non-padding tokens and normalize each passage to unit length.
         states = session.run(None, inputs)[0]
         pooled = (states * masks[:, :, None]).sum(axis=1) / masks.sum(axis=1, keepdims=True)
-        return (pooled / np.linalg.norm(pooled, axis=1, keepdims=True)).tolist()
+        vectors = (pooled / np.linalg.norm(pooled, axis=1, keepdims=True)).tolist()
+        return vectors, int(masks.sum())
     except Exception as exc:
         raise Unavailable from exc
 
@@ -105,10 +122,12 @@ class Chroma:
 
     def write(self, key, rows):
         path = self.collection()
+        total_tokens = 0
         for offset in range(0, len(rows), 32):
             batch = rows[offset : offset + 32]
             ids = [r[0] for r in batch]
-            vectors = embed([r[1] for r in batch])
+            vectors, tokens = embed_with_usage([r[1] for r in batch])
+            total_tokens += tokens
             self.post(
                 path + "/upsert",
                 ids=ids,
@@ -117,6 +136,8 @@ class Chroma:
             )
             if set(self.post(path + "/get", ids=ids, include=[])["ids"]) != set(ids):
                 raise Unavailable
+
+        return total_tokens
 
     def remove(self, key):
         self.post(self.collection() + "/delete", where={"revision_key": key})

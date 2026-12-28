@@ -2,6 +2,21 @@ import { test, expect, type Page } from "@playwright/test";
 
 const button = (page: Page, name: string) =>
     page.getByRole("button", { name, exact: true });
+async function downloadLog(page: Page, label: string, kind: string) {
+    const pending = page.waitForEvent("download");
+    await button(page, label).click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toMatch(
+        new RegExp("^bmf-" + kind + "-.+[.]json$"),
+    );
+    const text = await (await download.createReadStream()).toArray();
+    const body = Buffer.concat(text).toString("utf8");
+    expect(body).not.toContain(process.env.TEST_ACCESS!);
+    const log = JSON.parse(body);
+    expect(log.kind).toBe(kind);
+    expect(Date.parse(log.exported_at)).toBeGreaterThan(0);
+    return log;
+}
 async function login(page: Page, token: string) {
     await page.goto("/ai/");
     await button(page, "Connect").click();
@@ -33,9 +48,14 @@ test("document, cited answer, activity, approval and session lifecycle", async (
             "Deployment steps: **ship release** after tests. <img src=x onerror=alert(1)> ![x](https://example.invalid/a)",
         ),
     });
-    await expect(page.getByText(/Revision 1/)).toBeVisible();
+    const result = page.getByRole("region", { name: "Indexing result" });
+    await expect(result).toContainText("Indexing complete");
+    await expect(result).toContainText("Revision 1");
+    await expect(result).toContainText("Deployment steps:");
+    await expect(result.locator("img")).toHaveCount(0);
     await button(page, "Reindex rollout.md").click();
-    await expect(page.getByText(/Revision 2/)).toBeVisible();
+    await expect(result).toContainText("Reindexing complete");
+    await expect(result).toContainText("Revision 2");
     await page.getByLabel("Search documents").fill("Deployment steps");
     await button(page, "Search").click();
     await expect(page.getByText(/Deployment steps:/)).toBeVisible();
@@ -45,6 +65,8 @@ test("document, cited answer, activity, approval and session lifecycle", async (
         .fill("Show deployment documentation and check all three live probes.");
     await page.getByLabel("Message", { exact: true }).press("Enter");
     await expect(page.locator(".citation")).toContainText("rollout.md");
+    await page.reload();
+    await expect(page.locator(".citation")).toContainText("rollout.md");
     await expect(page.locator("article strong").last()).toHaveText(
         "ship release",
     );
@@ -53,13 +75,92 @@ test("document, cited answer, activity, approval and session lifecycle", async (
     await page.getByText("Agent activity · completed").click();
     await expect(page.getByText(/research · research/)).toBeVisible();
     await rename(page, "Draft");
+    await button(page, "Agent activity").click();
+    const probe = page.locator(".activity .row").filter({
+        has: page.locator(".activity-prompt", {
+            hasText:
+                "Show deployment documentation and check all three live probes.",
+        }),
+    });
+    const renameRow = page
+        .locator(".activity .row")
+        .filter({ hasText: "Rename this chat to Draft" });
+    await expect(renameRow.locator(".agent-tags span")).toHaveText(["Planner"]);
+    await expect(probe.locator(".agent-tags span")).toHaveText([
+        "Planner",
+        "Research",
+        "API",
+        "Reviewer",
+        "Response",
+    ]);
+    await probe.click();
+    const agents = page.getByLabel("Agents for this message");
+    await expect(agents.locator("li")).toHaveCount(13);
+    await expect(
+        agents.locator("li").filter({ hasText: "API Agent" }),
+    ).toContainText("Completed");
+    await expect(
+        agents.locator("li").filter({ hasText: "Tool Agent" }),
+    ).toContainText("Did not run");
+    const logs = page.locator(".activity .agent-io");
+    await expect(logs).toHaveCount(5);
+    await logs.first().locator("summary").click();
+    await expect(logs.first()).toContainText(
+        "Prompt preview · Show deployment",
+    );
+    await expect(logs.first()).toContainText('"plan": "team"');
+    await logs.last().locator("summary").click();
+    await expect(logs.last()).toContainText("Saved reply ·");
+    await expect(logs.last()).toContainText('"review": "accepted"');
+    const run = await downloadLog(page, "Download workflow JSON", "workflow");
+    expect(run.workflow.status).toBe("completed");
+    expect(run.workflow.workflow_id).toBeTruthy();
+    expect(run.events).toHaveLength(5);
+    expect(run.events[0].agent_io.output.plan).toBe("team");
+    expect(run.events[0].created_at).toBeTruthy();
+    expect(run.events.at(-1).usage.total_tokens).toBe(0);
+    expect(JSON.stringify(run)).not.toContain("Show deployment");
+    expect(JSON.stringify(run)).not.toContain("ship release");
+    await page.getByLabel("Filter workflows").selectOption("awaiting_approval");
+    await page.locator(".activity .row").click();
+    await expect(page.locator(".activity .progress")).toContainText("Draft");
+    const waiting = await downloadLog(
+        page,
+        "Download workflow JSON",
+        "workflow",
+    );
+    expect(waiting.workflow.status).toBe("awaiting_approval");
+    expect(JSON.stringify(waiting)).not.toContain("Draft");
     await button(page, "Reject").click();
     await expect(page.getByText("Action rejected.")).toBeVisible();
     await rename(page, "Launch");
+    await button(page, "New chat").click();
     await button(page, "Agent activity").click();
-    await page.getByText("awaiting approval").click();
+    await page.getByRole("button", { name: /awaiting approval/ }).click();
     await button(page, "Approve").click();
     await expect(page.locator("header strong")).toHaveText("Launch");
+    await button(page, "Agent Management").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "General Assistant" })
+        .getByRole("button", { name: "View details" })
+        .click();
+    await button(page, "Activity & traces").click();
+    await page
+        .locator(".agent-record-row")
+        .filter({ hasText: "Show deployment documentation" })
+        .click();
+    await expect(page.locator(".agent-monitor")).toContainText(
+        "Cited · rollout.md",
+    );
+    await button(page, "Refresh agent records").click();
+    await expect(page.locator(".agent-monitor")).toContainText(
+        "Cited · rollout.md",
+    );
+    await button(page, "Prompt tokens").click();
+    await expect(
+        page.getByRole("heading", { name: "Prompt token analysis" }),
+    ).toBeVisible();
     await button(page, "New chat").click();
     await button(page, "Launch").click();
     await expect(page.locator(".citation")).toBeVisible();
@@ -71,7 +172,30 @@ test("document, cited answer, activity, approval and session lifecycle", async (
     await expect(page.getByText("Files (0)")).toBeVisible();
     await button(page, "System status").click();
     await expect(page.getByText("unconfigured")).toBeVisible();
+    const monitor = page.locator(".monitor");
+    await expect(monitor.locator(".monitor-row")).toHaveCount(9);
+    for (const label of [
+        "Flask API",
+        "Liveness",
+        "Readiness",
+        "PostgreSQL",
+        "ChromaDB",
+        "Document storage",
+        "MiniLM",
+    ]) {
+        await expect(
+            monitor
+                .locator(".monitor-row")
+                .filter({ has: page.getByText(label, { exact: true }) })
+                .locator(".monitor-state"),
+        ).toHaveClass(/pass/);
+    }
+    await expect(monitor.getByRole("button", { name: "Test BMF" })).toHaveCount(
+        0,
+    );
     await button(page, "Disconnect").click();
+    await expect(button(page, "Connect")).toBeVisible();
+    await page.reload();
     await expect(button(page, "Connect")).toBeVisible();
     expect(errors).toEqual([]);
 });
@@ -86,6 +210,10 @@ test("mobile keyboard, restricted approver and service failure", async ({
     await expect(page.getByRole("alert")).toContainText("Access denied");
     await page.keyboard.press("Escape");
     await login(page, process.env.TEST_READER!);
+    await expect(
+        page.locator(".compose").getByLabel("Chat agent"),
+    ).toBeInViewport();
+    await expect(button(page, "Send message")).toBeInViewport();
     await button(page, "Dark theme").click();
     await expect(button(page, "Light theme")).toBeVisible();
     expect(
@@ -113,4 +241,740 @@ test("mobile keyboard, restricted approver and service failure", async ({
     expect(
         await page.evaluate(() => document.body.scrollWidth <= innerWidth),
     ).toBeTruthy();
+});
+
+test("restores only a valid connection on reload", async ({ page }) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await expect(button(page, "Disconnect")).toBeEnabled();
+    const cookies = await page.context().cookies();
+    expect(
+        cookies.some(
+            (c) =>
+                c.name.startsWith("ai_session_") &&
+                c.httpOnly &&
+                c.sameSite === "Strict",
+        ),
+    ).toBeTruthy();
+    expect(
+        await page.evaluate(() =>
+            JSON.stringify([localStorage, sessionStorage]),
+        ),
+    ).not.toContain(process.env.TEST_ACCESS!);
+    await page.reload();
+    await expect(button(page, "Disconnect")).toBeEnabled();
+    await page.context().clearCookies();
+    await page.reload();
+    await expect(page.getByRole("alert")).toContainText("connection expired");
+    await expect(button(page, "Connect")).toBeVisible();
+    await page.reload();
+    await expect(button(page, "Connect")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("trace a real Flask request, persistence and LangGraph events", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Traceability").click();
+    const field = page.getByLabel("Trace a new prompt");
+    await field.fill("Check all three live probes now");
+    const chat = page.waitForResponse((r) => r.url().endsWith("/chat"));
+    await button(page, "Send & trace").click();
+    const response = await chat;
+    expect(response.status()).toBe(200);
+    const id = response.headers()["x-request-id"];
+    const details = page.getByRole("region", { name: "Request details" });
+    await expect(details).toContainText(id);
+    await expect(details).toContainText("completed");
+    await expect(
+        details.locator(".trace-checks .lucide-circle-check"),
+    ).toHaveCount(3);
+    await expect(
+        details.getByRole("group", { name: "Recorded LangGraph path" }),
+    ).toContainText("api");
+    await expect(details.locator("li").first()).toContainText("plan turn");
+    await expect(details.locator("li").last()).toContainText("respond");
+    await page.getByLabel("Filter requests").selectOption("chat");
+    await page.getByLabel("Search traces").fill("three live probes now");
+    await expect(page.locator(".trace-list button")).toHaveCount(1);
+    const list = await downloadLog(page, "Download list JSON", "requests");
+    expect(
+        list.requests.map((r: { request_id: string }) => r.request_id),
+    ).toEqual([id]);
+    expect(JSON.stringify(list)).not.toContain("three live probes now");
+    await page.getByLabel("Search traces").fill("no-matching-id");
+    await expect(button(page, "Download list JSON")).toBeDisabled();
+    await page.getByLabel("Search traces").fill(id);
+    await page.locator(".trace-list button").click();
+    await page.getByRole("button", { name: /Pause/ }).click();
+    await expect(button(page, "Resume")).toBeVisible();
+    await page.reload();
+    await expect(details).toContainText(id);
+    await page.setViewportSize({ width: 375, height: 740 });
+    await expect(details).toBeVisible();
+    const apiLog = details
+        .locator(".trace-steps li")
+        .filter({ hasText: "api ·" })
+        .locator(".agent-io");
+    await apiLog.locator("summary").click();
+    await expect(apiLog).toContainText('"http_status": 200');
+    await expect(apiLog).toContainText('"status_value": "healthy"');
+    const trace = await downloadLog(page, "Download trace JSON", "trace");
+    expect(trace.request.request_id).toBe(id);
+    expect(trace.request.status_code).toBe(200);
+    expect(trace.events[1].agent_io.output.probes).toHaveLength(3);
+    expect(JSON.stringify(trace)).not.toContain("three live probes now");
+    expect(
+        await page
+            .locator(".scroll")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBeTruthy();
+    await button(page, "Open chat").click();
+    await expect(page.locator(".user").first()).toContainText(
+        "three live probes now",
+    );
+});
+
+test("PDF attachment shows stored pages, duplicate result and saved preview", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    const file = "../bmf-ai-agents/data/platform-guide.pdf";
+    const upload = page.waitForEvent("filechooser");
+    await button(page, "Upload a document").click();
+    await (await upload).setFiles(file);
+    const result = page.getByRole("region", { name: "Indexing result" });
+    await expect(result).toContainText("Indexing complete");
+    await expect(result.locator("summary").first()).toContainText(
+        "Chunk 1 · Page 1",
+    );
+    await expect(result.locator("details")).toHaveCount(3);
+    const usage = result.getByText(/MiniLM tokens · [1-9]/);
+    await expect(usage).toBeVisible();
+    const count = await usage.innerText();
+    await expect(result).toContainText("0 BMF tokens");
+    const excerpt = await result.locator("details p").first().innerText();
+    expect(excerpt.trim().length).toBeGreaterThan(0);
+    await page.locator('input[type="file"]').setInputFiles(file);
+    await expect(result).toContainText("Already indexed");
+    await expect(result).toContainText("0 new tokens used");
+    await expect(result).toContainText("No new chunks");
+    await page.reload();
+    await button(page, "View index for platform-guide.pdf").click();
+    await expect(result).toContainText("Ready for search");
+    await expect(usage).toHaveText(count);
+    await expect(result.locator("details p").first()).toHaveText(excerpt);
+    await page.setViewportSize({ width: 375, height: 740 });
+    expect(
+        await page
+            .locator(".scroll")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBeTruthy();
+    page.on("dialog", (d) => d.accept());
+    await button(page, "Delete platform-guide.pdf").click();
+    await expect(result).toHaveCount(0);
+});
+
+test("System logs links a real Flask request to one prompt and exports selected levels", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "New chat").click();
+    const message = page.getByLabel("Message", { exact: true });
+    const prompt = "Check readiness now";
+    await message.fill(prompt);
+    const chat = page.waitForResponse((r) => r.url().endsWith("/chat"));
+    await message.press("Enter");
+    const response = await chat;
+    expect(response.status()).toBe(200);
+    const requestId = response.headers()["x-request-id"];
+    const wid = (await response.json()).workflow_id;
+    await button(page, "System logs").click();
+    await page.getByLabel("Search prompts or IDs").fill(wid);
+    const panel = page.locator(".system-logs");
+    await expect(panel).toContainText(prompt);
+    await expect(
+        panel.getByText("Reply saved", { exact: false }).first(),
+    ).toBeVisible();
+    const access = panel
+        .locator(".log-entry")
+        .filter({ hasText: "POST /api/ai-agent/chat 200" });
+    await access.locator("summary").click();
+    await expect(access.locator("pre")).toContainText(requestId);
+    await button(page, "Information").click();
+    await expect(access).toHaveCount(0);
+    await expect(panel.locator(".log-entry").first()).toContainText(
+        "plan_turn",
+    );
+    const log = await downloadLog(page, "Download logs JSON", "system-logs");
+    expect(log.workflow_id).toBe(wid);
+    expect(
+        log.entries.every((e: { level: string }) => e.level === "DEBUG"),
+    ).toBe(true);
+    expect(JSON.stringify(log)).not.toContain(prompt);
+    await page.reload();
+    await expect(button(page, "Information")).toHaveAttribute(
+        "aria-pressed",
+        "false",
+    );
+    await page.setViewportSize({ width: 375, height: 740 });
+    await button(page, "Debug").click();
+    await expect(panel).toContainText("No entries match");
+    await expect(button(page, "Download logs JSON")).toBeDisabled();
+    expect(
+        await page
+            .locator(".scroll")
+            .evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBeTruthy();
+});
+
+test("Data Explorer follows document vectors and preserves table selection", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Documents").click();
+    const upload = page.waitForEvent("filechooser");
+    await button(page, "Upload").click();
+    await (
+        await upload
+    ).setFiles({
+        name: "explore.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Explore a bright mountain sunrise in spring."),
+    });
+    await expect(
+        page.getByRole("region", { name: "Indexing result" }),
+    ).toContainText("Indexing complete");
+    await button(page, "New chat").click();
+    const input = page.getByLabel("Message", { exact: true });
+    await input.fill("Check readiness now");
+    const chat = page.waitForResponse((r) => r.url().endsWith("/chat"));
+    await input.press("Enter");
+    expect((await chat).status()).toBe(200);
+    await button(page, "Data Explorer").click();
+    await page.getByLabel("Search records").fill("Check readiness now");
+    await button(page, "Apply").click();
+    await expect(page.locator(".ex-grid")).toContainText("Check readiness now");
+    await button(page, "Prompt lifecycle").click();
+    await expect(page.locator(".ex-result")).toContainText(
+        "LangGraph checkpoints",
+    );
+    await button(page, "ai_documents").click();
+    await button(page, "Structure").click();
+    await expect(page.locator(".ex-grid")).toContainText("document_id");
+    await button(page, "Data").click();
+    await page.getByLabel("Search records").fill("explore.txt");
+    await button(page, "Apply").click();
+    await expect(page.locator(".ex-grid")).toContainText("explore.txt");
+    await button(page, "Check integrity").click();
+    await expect(page.locator(".ex-result")).toContainText(
+        "Integrity verified",
+    );
+    await button(page, "→ bmf_knowledge").click();
+    await expect(page.getByText(/Embedding · 384 dimensions/)).toBeVisible();
+    await button(page, "Find similar vectors").click();
+    await expect(page.locator(".ex-result")).toContainText("explore.txt");
+    await button(page, "Similarity").click();
+    await page.getByLabel("Similarity query").fill("mountain sunrise");
+    await button(page, "Find matches").click();
+    await expect(page.locator(".ex-result")).toContainText("explore.txt");
+    await button(page, "Charts").click();
+    await expect(
+        page.getByRole("img", { name: "Embedding scatter plot" }),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+        page.getByRole("heading", { name: "bmf_knowledge" }),
+    ).toBeVisible();
+    const download = page.waitForEvent("download");
+    await button(page, "CSV").click();
+    expect((await download).suggestedFilename()).toMatch(/bmf_knowledge.*csv/);
+    await button(page, "ai_migrations").click();
+    await expect(page.getByText(/Administrator access required/)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 800 });
+    await button(page, "ai_documents").click();
+    await expect(page.locator(".ex-grid")).toContainText("explore.txt");
+    expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+});
+
+test("Agent tokens connects chat to role, exports and stored usage", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "New chat").click();
+    const message = page.getByLabel("Message", { exact: true });
+    const prompt = "Check readiness now for token reporting";
+    await message.fill(prompt);
+    await message.press("Enter");
+    await button(page, "View token details →").click();
+    const panel = page.locator(".tokens");
+    await expect(panel).toContainText("Prompt token analysis");
+    await expect(panel).toContainText(prompt);
+    await expect(panel).toContainText("0 tokens");
+    await expect(panel.getByLabel("Recorded LangGraph path")).toBeVisible();
+    await button(page, "Back to dashboard").click();
+    await expect(panel.locator("tbody tr")).toHaveCount(13);
+    await panel.getByLabel("Date range (UTC)").selectOption("All time");
+    await button(page, "Planner details").click();
+    await expect(panel).toContainText("Planner agent");
+    await page.reload();
+    await expect(panel).toContainText("Planner agent");
+    await button(page, "Prompts").click();
+    await expect(panel).toContainText("Prompts and replies");
+    await expect(panel).toContainText(prompt);
+    await button(page, "Executions").click();
+    await expect(panel).toContainText("plan_turn");
+    const pending = page.waitForEvent("download");
+    await button(page, "Export JSON").click();
+    const data = Buffer.concat(
+        await (await (await pending).createReadStream()).toArray(),
+    ).toString();
+    expect(data).not.toContain(prompt);
+    expect(JSON.parse(data)[0]).toMatchObject({
+        agent_role: "planner",
+        total_tokens: 0,
+    });
+    await button(page, "Back to dashboard").click();
+    await expect(panel.getByLabel("Date range (UTC)")).toHaveValue("All time");
+    await button(page, "Combined overview").click();
+    await expect(panel).toContainText("Local embeddings");
+    await page.setViewportSize({ width: 375, height: 740 });
+    await expect(panel.locator("tbody tr")).toHaveCount(26);
+    expect(
+        await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThan(2);
+    await panel
+        .getByRole("button", { name: new RegExp(prompt) })
+        .first()
+        .click();
+    await button(page, "View logs").click();
+    await expect(page.locator(".system-logs")).toContainText(prompt);
+    await page.setViewportSize({ width: 1200, height: 790 });
+    await button(page, "Agent tokens").click();
+    await button(page, "Explore data").click();
+    await expect(
+        page.getByRole("heading", { name: "ai_agent_token_usage" }).first(),
+    ).toBeVisible();
+});
+
+test("agent selection isolates chats and survives refresh", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await expect(page.locator(".agent-grid article")).toHaveCount(13);
+    for (const name of [
+        "Excel",
+        "Git",
+        "CI/CD",
+        ".NET",
+        "React/Express",
+        "C#",
+        "C++",
+    ]) {
+        await expect(
+            page.getByRole("heading", { name: name + " Agent", exact: true }),
+        ).toBeVisible();
+    }
+    await expect(
+        page.locator(".agent-grid").getByRole("button", { name: /Chat with/ }),
+    ).toHaveCount(0);
+    await button(page, "User Agents").click();
+    await button(page, "Chat with CFW Agent").click();
+    const agent = page.locator(".compose").getByLabel("Chat agent");
+    await expect(agent).toBeVisible();
+    await expect(page.getByLabel("Chat agent")).toHaveCount(1);
+    await expect(agent).toHaveText("CFW Agent");
+    await agent.click();
+    await expect(page.locator(".picker-choice strong")).toHaveText([
+        "General Assistant",
+        "CFW Agent",
+        "FLeaT Agent",
+    ]);
+    await page.keyboard.press("Escape");
+    await expect(
+        page
+            .getByLabel("Source", { exact: true })
+            .locator("option[value=chat_memory]"),
+    ).toHaveCount(0);
+    const box = page.getByLabel("Message", { exact: true });
+    const chatId = () =>
+        page.evaluate(() => sessionStorage.getItem("bmf.chat"));
+    await expect.poll(chatId).toBeTruthy();
+    const first = await chatId();
+    await page.reload();
+    await expect(agent).toHaveText("CFW Agent");
+    await expect(box).toBeEnabled();
+    expect(await chatId()).toBe(first);
+    await box.fill("CFW project isolation test");
+    await box.press("Enter");
+    await expect(page.getByRole("log")).toContainText("sufficient evidence");
+    await page.reload();
+    await expect(agent).toHaveText("CFW Agent");
+    await expect(page.getByRole("log")).toContainText(
+        "CFW project isolation test",
+    );
+    await box.fill("Private draft");
+    await agent.click();
+    await page.getByLabel("Search assistants").fill("fleat");
+    await expect(page.locator(".picker-choice")).toHaveCount(1);
+    await button(page, "About FLeaT Agent").click();
+    await expect(page.locator(".agent-preview")).toContainText(
+        "System Agents and skills",
+    );
+    await button(page, "Close agent picker").click();
+    await expect(box).toHaveValue("Private draft");
+    expect(await chatId()).toBe(first);
+    await agent.click();
+    await button(page, "Select FLeaT Agent").click();
+    await expect(agent).toHaveText("FLeaT Agent");
+    await expect(
+        page.getByRole("heading", { name: "FLeaT Agent" }),
+    ).toBeVisible();
+    await expect(box).toHaveValue("");
+    await expect(page.getByText("CFW project isolation test")).toHaveCount(0);
+    await page.reload();
+    await expect(agent).toHaveText("FLeaT Agent");
+    await agent.click();
+    await button(page, "Select General Assistant").click();
+    await expect(agent).toHaveText("General Assistant");
+    await expect(box).toHaveValue("");
+    await expect(page.getByText("CFW project isolation test")).toHaveCount(0);
+    const second = await chatId();
+    expect(second).toBeTruthy();
+    expect(second).not.toBe(first);
+    await agent.click();
+    await button(page, "Select CFW Agent").click();
+    await expect(agent).toHaveText("CFW Agent");
+    await expect(page.getByRole("log")).toHaveCount(0);
+    const third = await chatId();
+    expect(third).toBeTruthy();
+    expect([first, second]).not.toContain(third);
+    await button(page, "CFW project isolation test").click();
+    await expect(page.getByRole("log")).toContainText("sufficient evidence");
+});
+
+test("authorized agent editing, persisted status and workflow history", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    const planner = page
+        .locator(".agent-grid article")
+        .filter({ hasText: "Planner Agent" });
+    await expect(planner).toContainText(
+        "services/ai_agent/agents/system/planner.py",
+    );
+    await expect(planner).toContainText("Dependencies");
+    await button(page, "User Agents").click();
+    await button(page, "Create User Agent").click();
+    await page.setViewportSize({ width: 375, height: 740 });
+    await expect(page.getByLabel("Display name")).toBeVisible();
+    expect(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+    ).toBeTruthy();
+    await page.setViewportSize({ width: 1200, height: 790 });
+    await page.getByLabel("Agent ID", { exact: true }).fill("project_demo");
+    await page.getByLabel("Display name").fill("Project Demo");
+    await page
+        .getByLabel("Project instructions")
+        .fill("Use only the assigned documents.");
+    await page.getByLabel("chat", { exact: true }).uncheck();
+    await button(page, "Save agent").click();
+    await expect(page.getByRole("alert")).toContainText(
+        "Select a research source",
+    );
+    await page.getByLabel("knowledge", { exact: true }).check();
+    await expect(page.getByLabel("Enable Planner role")).toBeDisabled();
+    const route = page.locator(".route-map");
+    await expect(route).not.toContainText("Git");
+    const git = page.getByLabel("Enable Git role");
+    await git.check();
+    await expect(page.getByLabel("git_review", { exact: true })).toBeChecked();
+    await expect(route).toContainText("Git");
+    await git.uncheck();
+    await expect(route).not.toContainText("Git");
+    await page.getByLabel("git_review", { exact: true }).check();
+    await expect(git).toBeChecked();
+    const apiRole = page.getByLabel("Enable API role");
+    await apiRole.check();
+    await button(page, "Save agent").click();
+    await expect(page.getByRole("alert")).toContainText(
+        "Choose a skill for API",
+    );
+    await apiRole.uncheck();
+    await page.getByText(/Dependencies by role/).click();
+    await expect(page.locator(".workflow-preview")).toContainText("ChromaDB");
+    await page.getByText("Review configuration").click();
+    await expect(page.locator(".agent-preview")).toContainText("git_review");
+    await expect(page.locator(".profile-preview")).toContainText(
+        "Project Demo",
+    );
+    await button(page, "Save agent").click();
+    await button(page, "Chat with Project Demo").click();
+    await page
+        .getByLabel("Message", { exact: true })
+        .fill("Explain Git project information");
+    await page.getByLabel("Message", { exact: true }).press("Enter");
+    await expect(page.getByRole("log")).toContainText("sufficient evidence");
+    await button(page, "Agent Management").click();
+    const card = page
+        .locator(".agent-grid article")
+        .filter({ hasText: "Project Demo" });
+    await card.getByRole("button", { name: "View details" }).click();
+    const monitor = page.locator(".agent-monitor");
+    await page.route(
+        "**/agents/project_demo/monitor/sessions?*",
+        (route) =>
+            route.fulfill({
+                status: 503,
+                json: { error: { message: "Monitor unavailable" } },
+            }),
+        { times: 1 },
+    );
+    await button(page, "Conversations").click();
+    await expect(monitor.getByRole("alert")).toContainText(
+        "Monitor unavailable",
+    );
+    await button(page, "Try again").click();
+    await expect(monitor.locator(".agent-record-row")).toHaveCount(1);
+    await monitor.locator(".agent-record-row").click();
+    await expect(monitor).toContainText("Explain Git project information");
+    await expect(monitor).toContainText("sufficient evidence");
+    await button(page, "Activity & traces").click();
+    await monitor.locator(".agent-record-row").click();
+    await expect(monitor.getByLabel("Recorded LangGraph path")).toContainText(
+        "git",
+    );
+    await expect(
+        monitor.locator(".monitor-step").filter({ hasText: "Git" }).first(),
+    ).toContainText("ms");
+    await monitor.locator(".agent-io summary").first().click();
+    await expect(monitor.locator(".agent-io pre").first()).toBeVisible();
+    await button(page, "Show system logs").click();
+    await expect(monitor.locator(".system-logs")).toContainText("Prompt saved");
+    await expect(monitor.locator(".system-logs")).toContainText("Reply saved");
+    await button(page, "Token usage").click();
+    await expect(
+        monitor.getByRole("table", { name: "BMF token usage" }),
+    ).toContainText("Git");
+    await page.setViewportSize({ width: 375, height: 740 });
+    expect(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+    ).toBeTruthy();
+    await page.setViewportSize({ width: 1200, height: 790 });
+    await button(page, "← User Agents").click();
+    await card.locator(".agent-history summary").click();
+    await expect(card.locator(".agent-history button")).toContainText(
+        "completed",
+    );
+    await card.locator(".agent-history button").click();
+    await expect(
+        page
+            .locator(".activity .agent-tags")
+            .filter({ hasText: "Git" })
+            .first(),
+    ).toBeVisible();
+    await button(page, "Agent Management").click();
+    await button(page, "Configure Project Demo").click();
+    await expect(page.getByLabel("Enable Git role")).toBeChecked();
+    await expect(page.getByLabel("Enable API role")).not.toBeChecked();
+    await page.getByLabel("Enabled for Chat").uncheck();
+    await button(page, "Save agent").click();
+    await expect(card).toContainText("Disabled");
+    await page.getByLabel("Agent status").selectOption("Disabled");
+    await expect(card).toBeVisible();
+    await expect(button(page, "Chat with General Assistant")).toHaveCount(0);
+    await page.getByLabel("Search User Agents").fill("nonexistent");
+    await expect(
+        page.getByText("No User Agents match these filters."),
+    ).toBeVisible();
+    await button(page, "Clear filters").click();
+    await page.reload();
+    await expect(card).toContainText("Disabled");
+    await expect(button(page, "Chat with Project Demo")).toHaveCount(0);
+    await button(page, "New chat").click();
+    await expect(page.getByLabel("Chat agent")).toHaveText("General Assistant");
+    await button(page, "Chat agent").click();
+    await expect(button(page, "Select Project Demo")).toHaveCount(0);
+    await button(page, "About CFW Agent").click();
+    await button(page, "View full details").click();
+    await expect(page.locator(".agent-detail h2")).toHaveText("CFW Agent");
+});
+
+test("reader cannot edit user agents", async ({ page }) => {
+    await login(page, process.env.TEST_READER!);
+    await button(page, "Agent Management").click();
+    await expect(button(page, "User Agents")).toBeVisible();
+    await expect(button(page, "Create User Agent")).toHaveCount(0);
+    await expect(button(page, "Configure CFW Agent")).toHaveCount(0);
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "CFW Agent" })
+        .getByText("View details")
+        .click();
+    await expect(page.locator(".agent-detail")).toContainText(
+        "System Agents and skills",
+    );
+    await expect(page.locator(".agent-detail")).toContainText(
+        "No accessible sources.",
+    );
+    await expect(page.getByText("Allowed accounts")).toHaveCount(0);
+    await expect(button(page, "Configure CFW Agent")).toHaveCount(0);
+    await expect(page.locator(".playground")).toHaveCount(0);
+    await expect(button(page, "Version history")).toHaveCount(0);
+});
+
+test("assign, preview and reopen indexed project knowledge", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "Create User Agent").click();
+    await page.getByLabel("Agent ID", { exact: true }).fill("docs_demo");
+    await page.getByLabel("Display name").fill("Docs Demo");
+    await page.getByLabel("Project instructions").fill("Use the handbook.");
+    await page.getByLabel("Upload and select a document").setInputFiles({
+        name: "handbook.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("The handbook covers project controls."),
+    });
+    const assigned = page.getByLabel(/handbook.txt/);
+    await expect(assigned).toBeChecked();
+    await expect(page.getByLabel("knowledge", { exact: true })).toBeChecked();
+    await button(page, "Save agent").click();
+    await button(page, "Configure Docs Demo").click();
+    await expect(assigned).toBeChecked();
+    const row = page.locator(".source-row").filter({ hasText: "handbook.txt" });
+    await expect(row).toContainText(
+        /ready · 1 chunks · [0-9]+ embedding tokens/,
+    );
+    await row.locator("summary").click();
+    await expect(row.locator("blockquote")).toContainText("project controls");
+    await page.getByLabel("knowledge", { exact: true }).uncheck();
+    await button(page, "Save agent").click();
+    await expect(page.getByRole("alert")).toContainText(
+        "matching research skill",
+    );
+});
+
+test("Playground runs a private draft and saved profile without publishing changes", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "Create User Agent").click();
+    const panel = page.locator(".playground");
+    await panel.locator("summary").first().click();
+    await page
+        .getByLabel("Test prompt")
+        .fill("Explain the project requirements");
+    await expect(button(page, "Run test")).toBeDisabled();
+    await page.getByLabel("Agent ID", { exact: true }).fill("unpublished_test");
+    await page.getByLabel("Display name").fill("Unpublished Test");
+    await page
+        .getByLabel("Project instructions")
+        .fill("Use project evidence only.");
+    await page.getByLabel("chat", { exact: true }).uncheck();
+    await page.getByLabel("knowledge", { exact: true }).check();
+    await page.getByLabel("Enabled for Chat").uncheck();
+    await button(page, "Run test").click();
+    await expect(panel).toContainText("Test result · completed");
+    await expect(panel).toContainText("ms elapsed");
+    await expect(panel).toContainText("sufficient evidence");
+    await expect(panel.getByLabel("Recorded LangGraph path")).toContainText(
+        "retrieval",
+    );
+    await button(page, "Show system logs").click();
+    await expect(panel).toContainText("Reply saved");
+    await page.getByLabel("Project instructions").fill("Updated instructions.");
+    await expect(panel).toContainText("Configuration changed");
+    await page.getByLabel("knowledge", { exact: true }).uncheck();
+    await page.getByLabel("chat", { exact: true }).check();
+    await button(page, "Run test").click();
+    await expect(panel).toContainText("Test result · failed");
+    await expect(panel.getByRole("alert")).toContainText("BMF configuration");
+    await expect(panel.getByLabel("Recorded LangGraph path")).toBeVisible();
+    await button(page, "Cancel").click();
+    await expect(page.locator(".agent-grid")).not.toContainText(
+        "Unpublished Test",
+    );
+    const card = page
+        .locator(".agent-grid article")
+        .filter({ hasText: "CFW Agent" });
+    await card.getByRole("button", { name: "View details" }).click();
+    await panel.locator("summary").first().click();
+    await page.getByLabel("Test prompt").fill("Show project requirements");
+    await button(page, "Run test").click();
+    await expect(panel).toContainText("sufficient evidence");
+    await button(page, "Activity & traces").click();
+    await expect(
+        page.locator(".agent-detail > .agent-monitor"),
+    ).not.toContainText("Show project requirements");
+    await button(page, "Agent activity").click();
+    await expect(
+        page
+            .locator(".activity .row")
+            .filter({ hasText: "Show project requirements" }),
+    ).toContainText("Playground");
+});
+
+test("admin compares and restores the built-in profile with a new revision", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    const card = page
+        .locator(".agent-grid article")
+        .filter({ hasText: "FLeaT Agent" });
+    await card.getByRole("button", { name: "View details" }).click();
+    await button(page, "Version history").click();
+    await expect(page.locator(".agent-versions")).toContainText(
+        "no saved edits",
+    );
+    await button(page, "Configure FLeaT Agent").click();
+    await page
+        .getByLabel("Project instructions")
+        .fill("Changed instructions for this test.");
+    await page.getByLabel("Enabled for Chat").uncheck();
+    await page.getByLabel("Enable Git role").check();
+    await button(page, "Save agent").click();
+    await expect(page.locator(".agent-detail")).toContainText("Disabled");
+    await button(page, "Version history").click();
+    const history = page.locator(".revision-list");
+    await expect(history).toContainText("browser");
+    await history.getByRole("button", { name: /Revision 0/ }).click();
+    const diff = page.locator(".revision-diff");
+    await expect(diff).toContainText("Changed instructions for this test.");
+    await expect(diff).toContainText(
+        "Only answer questions about the FLeaT project",
+    );
+    await expect(diff).toContainText("git_review");
+    await expect(diff).toContainText("Chat access");
+    await page.setViewportSize({ width: 375, height: 740 });
+    expect(
+        await page.evaluate(() => document.body.scrollWidth <= innerWidth),
+    ).toBeTruthy();
+    await button(page, "Restore revision 0").click();
+    await expect(page.locator(".restore-confirm")).toContainText(
+        "All signed-in accounts",
+    );
+    await button(page, "Cancel restore").click();
+    await expect(page.locator(".agent-detail")).toContainText("Disabled");
+    await button(page, "Restore revision 0").click();
+    await button(page, "Confirm restore").click();
+    await expect(
+        page.getByText("Restored revision 0 as revision 2."),
+    ).toBeVisible();
+    await expect(button(page, "Chat with FLeaT Agent")).toBeVisible();
+    await button(page, "Version history").click();
+    await expect(history).toContainText("Restored from 0");
+    await expect(history.getByRole("button")).toHaveCount(3);
+    await button(page, "Configure FLeaT Agent").click();
+    await expect(page.getByLabel("Enabled for Chat")).toBeChecked();
+    await expect(page.getByLabel("Enable Git role")).not.toBeChecked();
 });

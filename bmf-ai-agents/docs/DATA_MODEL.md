@@ -1,8 +1,10 @@
 # AI Agent data model
 
-Proposed persistence contracts for the [API](API_DESIGN.md). PostgreSQL determines ownership, visibility and workflow state. Original files support rebuilding the knowledge index. ChromaDB is a derived search index.
+Persistence contracts for the [API](API_DESIGN.md). PostgreSQL determines ownership, visibility and workflow state. Original files support rebuilding the knowledge index. ChromaDB is a derived search index.
 
 ## PostgreSQL
+
+[Migration 009](../../services/ai_agent/storage/migrations/009_prompt_logs.sql) stores workflow-linked POST access records in ai_prompt_logs. Each record retains the Flask log message with the route template, level, request ID, status, duration and optional error code. These rows cascade on workflow deletion independently of the rolling 200-request trace feed. Historical requests outside that feed cannot be reconstructed. System logs reads message timestamps and agent events from their existing tables.
 
 The [Phase 07 migration](../../services/ai_agent/storage/migrations/004_workflows.sql) adds ai_workflows, ai_actions and ai_workflow_events. The workflow UUID is the LangGraph thread ID. The session and sequence identify the initiating message. Its adjacent assistant message holds the final reply. One partial unique index limits active work to one turn per session. A temporary draft lets recovery reuse a completed model result. Checkpoints hold bounded routing state and references. Events contain timing and outcomes. [Migration 005](../../services/ai_agent/storage/migrations/005_agent_usage.sql) adds nullable token usage per role execution. LangGraph manages its own tables through PostgresSaver.setup. Session deletion removes those threads and cascades application records in one transaction. See [workflow recovery](WORKFLOWS.md#recovery-and-retention).
 
@@ -10,7 +12,30 @@ The [Phase 06 migration](../../services/ai_agent/storage/migrations/003_memory.s
 
 The [Phase 05 migration](../../services/ai_agent/storage/migrations/002_documents.sql) adds ai_documents, ai_chunks and ai_revision_cleanup. Repository rows have a null owner and require explicit reader permission. Private uploads belong to a principal. Chroma stores vectors keyed by scope, document UUID, revision and ordinal. Each query filters to revision keys selected by PostgreSQL before ranking, then joins returned vector IDs back to active authorized chunks. Original filenames are labels only. Files use generated document UUIDs and revision numbers. The service stores the active SHA-256 digest, splitter settings, embedding version, text and locators in PostgreSQL. The cleanup table tracks staged and superseded revisions until the corresponding files and vectors are removed. See [recovery](RAG.md#limits-recovery-and-verification).
 
-The [Phase 03 migration](../../services/ai_agent/storage/migrations/001_chat.sql) implements ai_principals, ai_sessions and ai_messages. Messages carry JSON usage, citation and tool summary fields. Phase 04 writes sanitized tool summaries in ai_messages.tools_used with the completed reply and derives issues from their statuses. Provider IDs and raw arguments are excluded from the summaries. Chat replay compares the stored session and normalized message directly and uses the adjacent assistant sequence. Keys expire logically after 24 hours and clear on reuse or session deletion. Deletion cascades synchronously while all state is in PostgreSQL. The table below describes the target design for later phases.
+[Migration 011](../../services/ai_agent/storage/migrations/011_session_agents.sql) binds each session to a User Agent ID and configuration version. Existing sessions belong to General Assistant. See [Agent groups](AGENT_GROUPS.md).
+
+The [Phase 03 migration](../../services/ai_agent/storage/migrations/001_chat.sql) implements ai_principals, ai_sessions and ai_messages. Messages carry JSON usage, citation and tool summary fields. Phase 04 writes sanitized tool summaries in ai_messages.tools_used with the completed reply and derives issues from their statuses. Provider IDs and raw arguments are excluded from the summaries. Chat replay compares the stored session and normalized message directly and uses the adjacent assistant sequence. Keys expire logically after 24 hours and clear on reuse or session deletion. Deletion cascades synchronously while all state is in PostgreSQL.
+
+## Data Explorer storage map
+
+Use these physical names in [Data Explorer](WEB.md#data-explorer). The [server projections](../../services/ai_agent/storage/explorer.py) define the fields and permissions available for each object.
+
+| Question | PostgreSQL tables | Link or evidence |
+| --- | --- | --- |
+| Who saved the conversation? | `ai_principals`, `ai_sessions`, `ai_messages` | Follow owner and session IDs. The message sequence orders the turns. |
+| Which steps ran? | `ai_workflows`, `ai_workflow_events`, `ai_actions` | Session and sequence identify the prompt. Workflow ID links events and decisions. |
+| Which HTTP request triggered it? | `ai_request_traces`, `ai_prompt_logs` | Match request and workflow IDs across the rolling feed and retained POST records. |
+| Was graph state saved? | `checkpoints`, `checkpoint_writes`, `checkpoint_blobs` | The workflow ID is the thread ID. Only metadata is exposed. |
+| Where are document vectors? | `ai_documents`, `ai_chunks` | Match document ID and revision, then vector ID in `bmf_knowledge` or `bmf_repository`. [Migration 007](../../services/ai_agent/storage/migrations/007_embedding_tokens.sql) adds nullable embedding token counts. |
+| Where are memories indexed? | `ai_memory_entries` | Follow the source message and vector ID to `bmf_chat_memory` or `bmf_lessons_learned` according to kind. |
+| How many tokens did each agent use? | `ai_agent_token_usage` | Follow workflow and event IDs for model calls or document and revision for indexing. See [accounting](#agent-token-accounting). |
+| Which maintenance records exist? | `ai_migrations`, `checkpoint_migrations`, `ai_revision_cleanup` | Record inspection requires explorer administrator access. |
+
+ChromaDB collections appear as they are created. The navigator counts authorized PostgreSQL links. Integrity checks read the actual vectors. For searches that record storage evidence, each retrieval attempt can include `embedding_dimensions`, `chroma_candidates` and `postgres_matches` under `storage` in `ai_messages.retrieval`. Older replies can lack these counters.
+
+## Logical design
+
+The following design groups fields by concept. Some concepts share a physical table. For example, citations and tool summaries are stored on messages.
 
 Use versioned migrations. Use UUID primary keys, UTC timestamps and foreign keys. Map verified issuer and subject to one internal owner ID. Derive ownership through parents or enforce matching owner IDs with composite foreign keys. Never use a client-provided session ID as proof of access.
 
@@ -23,6 +48,7 @@ Use versioned migrations. Use UUID primary keys, UTC timestamps and foreign keys
 | chunks | Primary key document_id, revision and chunk_id. Store unique vector_id, page or line range, ordinal and embedding version. Derive chunk_count from active revision |
 | citations | message_id, position, source label, document_id, revision, chunk_id and locator. Resolve only accessible active evidence. Redact removed references |
 | workflows | workflow_id, session_id, initiating message_id, unique thread_id, status, current step, budgets, nullable final message_id, timestamps. At most one active workflow per session |
+| ai_request_traces | Migration 006 stores request ID, owner, optional session and workflow links, route template, method, timestamp, HTTP status and duration. The feed keeps the latest 200 requests per owner. Linked traces cascade on session deletion. Prompt previews are read from the original user message, limited to 240 characters. |
 | workflow_events | workflow_id and sequence, step, agent role, outcome, duration, safe issue, timestamp |
 | actions | action_id, workflow_id, operation, immutable argument snapshot, status, decision maker, comment and decision time. Only one transition out of pending |
 | tool_calls | call_id, message_id, optional workflow_id and action_id, name, sanitized result, status, duration and unique execution key |
@@ -30,7 +56,7 @@ Use versioned migrations. Use UUID primary keys, UTC timestamps and foreign keys
 | memory_entries | entry_id, owner_id, kind, source message references, eligibility or approval, vector_id and deletion state |
 | cleanup_jobs | job_id, owner_id, resource type and ID, storage keys, state and attempts. Survive parent deletion until external cleanup succeeds |
 
-Use the PostgreSQL LangGraph checkpointer’s own versioned tables. Bind each thread to its workflow. Restrict resume and checkpoint deletion to the application. Avoid duplicating raw prompts or tool secrets in events.
+Use the PostgreSQL LangGraph checkpointer’s own versioned tables. Bind each thread to its workflow. Restrict resume and checkpoint deletion to the application. [Migration 008](../../services/ai_agent/storage/migrations/008_agent_io.sql) adds nullable ai_workflow_events.agent_io. Input and output objects contain selected fields from each node invocation. Failed nodes include the exception class only in the output. Raw messages, retrieved text, unrestricted tool arguments and results, and raw checkpoints stay out of these snapshots. Events follow the workflow’s ownership and cascade on deletion.
 
 ## Storage boundaries
 
@@ -52,3 +78,38 @@ Use separate named volumes for PostgreSQL, ChromaDB and originals. Keep database
 4. **Deletion.** Mark inaccessible and enqueue cleanup in one transaction. Cancel pending work. Document deletion removes originals, vectors and chunk metadata and redacts citation links. Existing answers can retain quoted text until their session is deleted. Session deletion purges messages, linked memories, derived lessons, workflow records, checkpoints, tool results and replay data. Preserve independent source documents. Retry cleanup idempotently until complete.
 5. **Retention.** Keep active documents and conversations until deletion or configured expiry. Opting out purges personal semantic memory. Set finite expiry for request keys, operational records, terminal checkpoints and backups before production. Confirm exact periods and whether source deletion must also purge historical answers with the data owner.
 6. **Recovery.** Back up PostgreSQL and originals together, protect backup access and retain deletion records across the backup window. Restore into an isolated environment, reapply deletions, rebuild indexes and verify counts, citations and owner isolation before reopening access.
+
+## Agent token accounting
+
+[Migration 010](../../services/ai_agent/storage/migrations/010_agent_token_usage.sql) adds `ai_agent_token_usage`. The [meter](../../services/ai_agent/storage/meter.py) isolates measurements by request and graph node. It records one usage ID per observed BMF call or MiniLM batch with owner, request, role, node or operation, model, counts, time, duration, outcome and available workflow, event, attempt, document and revision references. The workflow supplies session and message links. The table contains no prompt or reply text.
+
+| Source | Interpretation |
+| --- | --- |
+| provider | One application-level BMF invocation. Missing metadata leaves counts null. |
+| local | One MiniLM batch measured from its attention mask. |
+| step | Graph execution with no BMF call. Its zero marker preserves execution counts. |
+| historical | Existing graph event aggregate or retained document revision at migration. The original per-call breakdown is unavailable. Document time uses the last saved update. |
+
+The report sums only this table. It never adds message totals to event or invocation totals. Migration counts a reused positive workflow aggregate once. Replaying a saved answer makes no model call. A genuine retry records a new invocation. Unknown counts remain null. Measurements are written on step or request exit, so a process crash before persistence can leave gaps. Workflow and document foreign keys cascade on deletion.
+
+## Agent configuration versions
+
+[Migration 012](../../services/ai_agent/storage/migrations/012_agent_versions.sql) adds `ai_agent_versions`. Creating a session atomically inserts or reuses a snapshot keyed by agent ID and SHA-256 configuration digest. The composite foreign key on `ai_sessions(agent_id, configuration_version)` binds that chat to the snapshot. Preexisting rows keep their original `agent_version` and a null `configuration_version`. No historical configuration is inferred.
+
+The server configuration controls new assignments and authorization. Snapshots record the profile, system module versions and assigned skills at creation. They persist independently of session deletion. Data Explorer exposes version, agent ID and creation time, with ordinary accounts limited to versions referenced by their sessions. Configuration JSON, including subject lists and document IDs, stays out of the explorer projection.
+
+[Migration 013](../../services/ai_agent/storage/migrations/013_agent_management.sql) adds `ai_user_agents`. Each managed ID points to the selected immutable configuration snapshot and records enabled status, an edit revision, last editor and update time. Editing checks the expected revision under a per-agent transaction lock. Disabled profiles remain stored. Data Explorer limits this table to administrator metadata and excludes profile contents and editor IDs.
+
+## Agent monitoring and scheduling
+
+[Migration 014](../../services/ai_agent/storage/migrations/014_agent_monitoring.sql) indexes role-level token reports and project session history. [Migration 015](../../services/ai_agent/storage/migrations/015_scheduled_specialists.sql) adds the optional workflow due time and a partial index for scheduled work. Neither migration rewrites stored conversations, copies token measurements or changes LangGraph checkpoint identities. Synchronous workflows keep a null due time. Read [scheduled execution](WORKFLOWS.md#scheduled-specialist-turns) before enabling it.
+
+## Playground sessions
+
+[Migration 016](../../services/ai_agent/storage/migrations/016_agent_playground.sql) adds the non-null `ai_sessions.playground` flag. Existing rows default to false. A single transaction pins the configuration, marks the test session and records its first prompt and workflow. The active profile pointer stays unchanged. Normal chat lists and per-agent usage queries exclude flagged sessions. Global monitoring keeps the underlying workflow and token ledger entries. Only the creating request may execute the draft. Stored snapshots grant no permissions.
+
+## Managed configuration history
+
+[Migration 017](../../services/ai_agent/storage/migrations/017_agent_revisions.sql) adds `ai_agent_revisions` with a primary key on agent ID and revision. Each managed save writes the active pointer and its history entry in the same transaction under the profile lock. A revision records the enabled flag, snapshot reference, operation, editor and time. A restore adds a new entry referencing the source revision of the same agent. Several revisions can share a snapshot, including changes to enabled state alone.
+
+Migration imports the current saved revision of each existing database profile with its recorded author and timestamp. Older session and Playground snapshots cannot establish a publication date or enabled state. They remain outside the revision history. An original built-in profile captured at its first edit has no attributed editor or publication time. Data Explorer exposes revision metadata only to its administrators.

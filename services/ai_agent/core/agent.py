@@ -5,6 +5,7 @@ from langchain_core.messages import ToolMessage
 
 from ..mcp.client import connect
 from ..schemas import Usage
+from ..storage import meter
 from ..tools.registry import MCP_TOOLS, TOOLS, definitions, execute
 from .prompts import inference_prompt
 
@@ -12,7 +13,16 @@ MAX_CALLS = 6
 MAX_ROUNDS = 3
 
 
-def run_chat(client, prompt, history, allowed, grounded=False, origin="http://127.0.0.1:5177"):
+def run_chat(
+    client,
+    prompt,
+    history,
+    allowed,
+    grounded=False,
+    origin="http://127.0.0.1:5177",
+    deployment=None,
+    instructions="",
+):
     messages = inference_prompt.format_messages(prompt=prompt, history=list(history))
     messages[0].content += (
         " Use the available tools when needed for calculations, times, items or platform data."
@@ -26,22 +36,24 @@ def run_chat(client, prompt, history, allowed, grounded=False, origin="http://12
             " in square brackets, e.g. [1]. If evidence is insufficient say so without citations."
         )
         allowed = frozenset()
+    if instructions:
+        messages[0].content += "\n" + instructions
     with connect(allowed, origin) as catalog:
         if catalog and "get_product" in catalog.names:
             messages[0].content += (
                 " Use get_product for catalog prices and calculate when available for totals."
                 " Keep prices in cents."
             )
-        return run_rounds(client, messages, allowed, catalog)
+        return run_rounds(client, messages, allowed, catalog, deployment)
 
 
-def run_rounds(client, messages, allowed, catalog):
+def run_rounds(client, messages, allowed, catalog, deployment=None):
     specs = definitions(allowed, catalog)
     model = client.bind_tools(specs) if specs else client
     summaries = []
     usage = dict.fromkeys(Usage.model_fields, 0)
     for step in range(MAX_ROUNDS + 1):
-        reply = model.invoke(messages.copy())
+        reply = meter.invoke(model, messages.copy(), deployment)
         if reply.usage_metadata is None:
             usage = None
         elif usage is not None:

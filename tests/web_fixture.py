@@ -17,6 +17,7 @@ def main():
         AI_AGENT_USER_TOKENS=json.dumps(users),
         AI_AGENT_TOKEN="",
         AI_AGENT_TOOL_PERMISSIONS="",
+        AI_AGENT_ADMINS="browser",
         AI_AGENT_APPROVERS="browser",
         BMF_OPTIONS={},
     )

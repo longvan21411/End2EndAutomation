@@ -25,10 +25,19 @@
 
 ## Phase 10 checks
 
+### Workspace extensions
+
+- The [updated requirements](phases/10-frontend.md) cover connection recovery, indexing results, agent diagnostics, log exports, health checks and [Data Explorer](WEB.md#data-explorer). Apply migrations through 009 for these features. [Agent tokens](WEB.md#agent-tokens) requires migration 010.
+- Agent tokens passed 23 storage and RAG checks, 20 chat, workflow and MCP checks and 24 Chromium tests. These suites overlap. Tests used isolated databases and simulated BMF replies. Live local checks verified the built dashboard, historical workflow details and separate BMF and MiniLM totals against metadata exports without requesting inference.
+- The latest explorer verification passed 21 storage and RAG checks and 22 Chromium tests. Default Python discovery ran 95 tests with 76 passed and 19 skipped. These results are separate from the Phase 11 release gates.
+- Local inspection found 17 PostgreSQL tables and one ChromaDB collection. Two indexed documents matched their original checksums and all 27 and 60 expected vectors respectively. Catalog contents vary by installation.
+
+### Initial workspace verification
+
 - Passed both Chromium scenarios with `RUN_AI_WEB=1 scripts/check-ai-rag.sh` against disposable PostgreSQL, Chroma, MiniLM and Flask. Exercised chat creation, reopening, deletion, cited Markdown, document upload, search, reindex and deletion, workflow history, approval, rejection, keyboard input, theme switching, denial and resume after model failure. Used cached Chromium and its runtime libraries after the initial launch lacked system libraries. Inspected 1200 × 790 and 375 × 740 previews.
 - Passed `.venv/bin/python -m unittest discover -s tests -p 'test_*.py'` with 68 passed and 16 skipped. Passed TypeScript and Vite build, Prettier, Ruff, Compose configuration, Git whitespace and local documentation checks.
 - Built the root Dockerfile and ran the image with Gunicorn on an ephemeral loopback port. Verified /ai/, JS and CSS, content security policy, JSON home and anonymous session denial. The Docker daemon proxy refused the Node base image pull. Fetched the official node:24-slim image through the shell proxy, verified digests and loaded the local image. Test services and disposable volumes were removed.
-- The browser uses individual tokens in memory and the existing approval path for rename. No live BMF calls, external deployment, other browser engines or production identity checks were performed. Credentials and development data were unchanged.
+- Initial verification covered in-memory authentication and rename approval. The current [browser connection](API_DESIGN.md#browser-connection) uses a tab-bound signed cookie. No live BMF calls, external deployment, other browser engines or production identity checks were performed. Credentials and development data were unchanged.
 
 ## Phase 09 checks
 
