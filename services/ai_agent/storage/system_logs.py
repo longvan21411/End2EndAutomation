@@ -57,12 +57,23 @@ def timeline(db, workflow):
             }
         )
     for event in store.history(db, owner, wid, None, 100):
+        output = (event.get("agent_io") or {}).get("output", {})
+        detail = ""
+        if event["role"] == "git" or output.get("provider_calls"):
+            detail = f" · {output.get('skill', 'verification')}"
+            detail += f" · attempt {output.get('attempt', '—')}"
+            detail += f" · {output.get('result', event['outcome'])}"
+            if output.get("provider_calls"):
+                detail += f" · {output['provider']} calls {output['provider_calls']}"
+                detail += f" · {output['provider_ms']} ms"
+            if output.get("index_job"):
+                detail += " · index " + output["index_job"]
         records.append(
             {
                 **event,
                 "level": event_level(event),
                 "source": "LangGraph",
-                "message": f"{event['role']} · {event['step']} · {event['outcome']}",
+                "message": f"{event['role']} · {event['step']} · {event['outcome']}" + detail,
             }
         )
     return sorted(records, key=lambda record: record["created_at"])

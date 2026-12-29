@@ -2,13 +2,17 @@ import json
 import os
 import unittest
 from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage
+from pydantic import ValidationError
 
 from app import app
-from services.ai_agent.agents import domains, registry
+from services.ai_agent.agents import domains, execution, registry
+from services.ai_agent.agents.contracts import AgentInput, AgentOutput, ReadBatch
 from services.ai_agent.run_scheduled import run_due
+from services.ai_agent.schemas import ChatRequest
 from services.ai_agent.storage import agent_versions, chat
 from services.ai_agent.storage.database import connect
 from tests import test_ai_chat
@@ -38,6 +42,129 @@ class Routing(unittest.TestCase):
         self.assertEqual(domains.select("GitLab CI pipeline", registry.GENERAL), "cicd")
         self.assertEqual(domains.select("C# and .NET", registry.GENERAL), "csharp")
         self.assertIsNone(domains.select("digital signature", registry.GENERAL))
+
+
+class SkillDispatch(unittest.TestCase):
+    def setUp(self):
+        self.session = uuid4()
+        self.payload = ChatRequest(
+            session_id=self.session, message="Explain Git", use_documents=False
+        )
+        self.invoke = Mock(return_value={"answer": "Reviewed", "model": "test", "usage": USAGE})
+        self.lookup = Mock(return_value=[])
+
+    def dispatch(
+        self,
+        role="git",
+        name="git_review",
+        agent=registry.GENERAL,
+        attempt=1,
+        searches=3,
+        payload=None,
+    ):
+        task = AgentInput(
+            step=role,
+            attempt=attempt,
+            state={
+                "owner_id": "alice",
+                "session_id": str(self.session),
+                "sequence": 1,
+                "plan": "specialist",
+                "specialist": role,
+                "searches_left": searches,
+            },
+        )
+        return execution.dispatch(
+            task,
+            name,
+            agent,
+            payload or self.payload,
+            [],
+            self.lookup,
+            self.invoke,
+            workflow_id="workflow",
+            request_id="request",
+        )
+
+    def test_catalog_and_pinned_grants(self):
+        for profile, version in [
+            (
+                registry.ORIGINAL_GENERAL,
+                "f3115c46776a0a138454cb192718c801a68664c3146715d4d79f0f19a6462b4c",
+            ),
+            (registry.GENERAL, "c889c29c463153c4096a2458be7d46fec89fb4204f620e2815f02dde4a5a296a"),
+            (registry.CFW, "231957d2c6ff9784614275b76470c019ed9d7211dd1153b29d1dc015b36bd3cf"),
+        ]:
+            self.assertEqual(profile.configuration_version, version)
+        catalog = registry.catalog({})
+        skills = catalog["skills"]
+        git = [s for s in skills if s["role"] == "git"]
+        self.assertEqual({s["name"] for s in git}, registry.SYSTEM["git"].SKILLS)
+        git = [s for s in git if s["name"] == "git_review"]
+        self.assertEqual(git[0]["effect"], "read")
+        self.assertEqual(git[0]["max_searches"], 3)
+        for key in ("arguments", "result"):
+            self.assertFalse(catalog["skill_schemas"][git[0][key]]["additionalProperties"])
+        from services.ai_agent.git.write_catalog import WRITES
+
+        self.assertEqual(
+            {s["name"] for s in skills if s["effect"] == "write"}, {"rename_session", *WRITES}
+        )
+        self.assertNotIn("handler", json.dumps(skills))
+
+    def test_denials_before_execution(self):
+        for changes in [
+            {"name": "git_push"},
+            {"name": "formula_review"},
+            {"role": "excel"},
+            {"agent": registry.CFW},
+            {"agent": registry.ORIGINAL_GENERAL},
+            {"payload": self.payload.model_copy(update={"session_id": uuid4()})},
+            {"agent": registry.GENERAL.model_copy(update={"max_attempts": 1}), "attempt": 2},
+        ]:
+            with self.subTest(changes=changes), self.assertRaises(PermissionError):
+                self.dispatch(**changes)
+        self.invoke.assert_not_called()
+        self.lookup.assert_not_called()
+
+    def test_invalid_draft_and_patch(self):
+        self.invoke.return_value["tools_used"] = [{"name": "rename_session"}]
+        with self.assertRaises(ValidationError):
+            self.dispatch()
+        with self.assertRaises(ValidationError):
+            AgentOutput(step="git", updates={"evidence": [], "searches_left": 3, "approved": True})
+
+    def test_timeout_and_limits(self):
+        profile = registry.GENERAL.model_copy(update={"model_timeout_seconds": 2.0})
+        self.invoke.return_value = ({"error": {"code": "bmf_timeout", "retryable": True}}, 504)
+        result = self.dispatch(agent=profile)
+        self.assertEqual(result.status, "timed_out")
+        self.assertEqual(result.provider_error, self.invoke.return_value)
+        self.assertLessEqual(self.invoke.call_args.kwargs["timeout_cap"], 2)
+        self.assertEqual(self.invoke.call_args.kwargs["allowed"], set())
+        self.invoke.assert_called_once()
+        payload = self.payload.model_copy(update={"use_documents": True})
+        self.assertEqual(self.dispatch(payload=payload, searches=0).status, "timed_out")
+        self.lookup.assert_not_called()
+        with patch.object(execution, "monotonic", side_effect=[0, 3, 3]):
+            self.assertEqual(self.dispatch(agent=profile).status, "timed_out")
+        self.invoke.assert_called_once()
+
+    def test_partial_reads_in_plan_order(self):
+        ok = self.dispatch()
+        self.invoke.side_effect = TimeoutError
+        timeout = self.dispatch("excel", "formula_review")
+        batch = ReadBatch.aggregate(2, {1: timeout, 0: ok})
+        self.assertEqual(batch.status, "partial")
+        self.assertEqual(batch.results[0].data.answer, "Reviewed")
+        self.assertEqual(batch.results[1].invocation.role, "excel")
+        self.assertEqual(batch.results[1].error_code, "agent_timeout")
+        for count, results in [(2, {1: ok}), (4, dict.fromkeys(range(4), ok))]:
+            with self.assertRaises(ValueError):
+                ReadBatch.aggregate(count, results)
+        other = self.dispatch(agent=registry.GENERAL.model_copy(update={"max_attempts": 1}))
+        with self.assertRaises(ValidationError):
+            ReadBatch.aggregate(2, {0: ok, 1: other})
 
 
 @unittest.skipUnless(os.getenv("RUN_CHAT_POSTGRES") == "1", "use check-ai-chat.sh")
@@ -97,6 +224,45 @@ class Integration(unittest.TestCase):
         action = {"operation": "rename_session", "arguments": {"title": "Blocked"}}
         self.assertEqual(self.schedule(action=action).status_code, 403)
         self.factory.assert_not_called()
+
+    def test_git_resume_after_timeout(self):
+        def stats():
+            return self.client.post(
+                BASE + "/git/monitor",
+                headers=ALICE,
+                json={"view": "overview", "project": "general"},
+            ).json
+
+        before = stats()
+        url = BASE + "/sessions"
+        sid = self.client.post(url, headers=ALICE, json={}).json["session_id"]
+        self.addCleanup(self.client.delete, url + "/" + sid, headers=ALICE)
+        headers = {**ALICE, "Idempotency-Key": str(uuid4())}
+        body = {"session_id": sid, "message": "Explain Git rebase", "use_documents": False}
+        invoke = self.factory.return_value.invoke
+        invoke.side_effect = [TimeoutError(), AIMessage(content="Reviewed", usage_metadata=USAGE)]
+        failed = self.client.post(BASE + "/chat", headers=headers, json=body)
+        self.assertEqual(failed.status_code, 504, failed.text)
+        self.assertEqual(failed.json["error"]["code"], "bmf_timeout")
+        wid = failed.json["error"]["workflow_id"]
+        reply = self.client.post(BASE + "/chat", headers=headers, json=body)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json["workflow_id"], wid)
+        self.assertEqual(invoke.call_count, 2)
+        detail = self.client.get(BASE + "/tokens/workflows/" + wid, headers=ALICE).json
+        self.assertEqual(
+            [e["role"] for e in detail["events"] if e["role"] == "git"], ["git", "git"]
+        )
+        self.assertEqual(sum(r["total_tokens"] or 0 for r in detail["rows"]), 10)
+
+        attempts = [e["agent_io"]["output"] for e in detail["events"] if e["role"] == "git"]
+        self.assertEqual(
+            [(a["attempt"], a["result"]) for a in attempts], [(1, "timeout"), (2, "ok")]
+        )
+        current = stats()
+        self.assertEqual(current["executions"] - before["executions"], 1)
+        self.assertEqual(current["attempts"] - (before["attempts"] or 0), 2)
+        self.assertEqual(current["tokens"] - (before["tokens"] or 0), 10)
 
     def test_all_domains(self):
         session = self.client.post(BASE + "/sessions", headers=ALICE, json={}).json

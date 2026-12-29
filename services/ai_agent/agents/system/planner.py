@@ -62,6 +62,8 @@ def plan(payload):
 
 
 def route(payload, history, agent):
+    if payload.message.startswith("/git ") and "git" in agent.skills:
+        return {"plan": "specialist", "specialist": "git"}
     assignment = plan(payload)
     if assignment is not None and agent.id != "general":
         tasks = assignment["tasks"]

@@ -11,10 +11,11 @@ from pydantic import ValidationError
 
 from observability import ai
 
-from ..agents import domains
+from ..agents import domains, execution
 from ..agents.contracts import STEPS, AgentInput, AgentOutput, State
 from ..agents.skills import SKILLS
 from ..agents.system import api, planner, research, response, reviewer, tool
+from ..git import browse, lessons, telemetry
 from ..rag import ingest
 from ..storage import chat, meter
 from ..storage.database import connect
@@ -47,12 +48,15 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                 with meter.collect(
                     db, owner, row.get("request_id"), name, wid, role, row["attempts"] + 1
                 ) as event:
-                    return execute_node(state, event)
+                    with telemetry.capture(row["attempts"] + 1) as calls:
+                        return execute_node(state, event, calls)
 
-            def execute_node(state, event):
+            def execute_node(state, event, calls):
                 snapshot = {
                     "input": agent_io.capture(agent_io.inputs, name, state, payload, history)
                 }
+                if role == "git":
+                    calls.update(skill="git_review", result="ok")
                 start = monotonic()
                 try:
                     if role not in agent.skills:
@@ -70,6 +74,14 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                         raise ContractFailure from None
                 except Exception as exc:
                     snapshot["output"] = {"error": type(exc).__name__}
+                    if role == "git" or calls["provider_calls"]:
+                        calls["result"] = (
+                            "timeout"
+                            if isinstance(exc, TimeoutError)
+                            or (isinstance(exc, InferenceFailure) and exc.response[1] == 504)
+                            else "error"
+                        )
+                        snapshot["output"].update(calls)
                     ai.STEPS.labels(role, "error").observe(monotonic() - start)
                     event.update(
                         store.event(db, wid, name, "error", start, role, agent_io=snapshot)
@@ -91,8 +103,18 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                     or result.get("review_outcome") in ("partial", "stale")
                 ):
                     outcome = "partial"
-                ai.STEPS.labels(role, outcome).observe(monotonic() - start)
                 snapshot["output"] = agent_io.capture(agent_io.outputs, name, result, row["draft"])
+                if role == "git" or calls["provider_calls"]:
+                    if calls.get("timed_out"):
+                        calls["result"] = "timeout"
+                    elif calls["provider_errors"] and calls.get("result") == "denied":
+                        calls["result"] = "unavailable"
+                    if calls.get("result") in ("stale", "partial", "ambiguous"):
+                        outcome = "partial"
+                    elif calls.get("result", "ok") != "ok":
+                        outcome = "error"
+                    snapshot["output"].update(calls)
+                ai.STEPS.labels(role, outcome).observe(monotonic() - start)
                 event.update(store.event(db, wid, name, outcome, start, role, usage, snapshot))
                 return result
 
@@ -140,8 +162,30 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
         row["draft"] = result
 
     def domain(task: AgentInput):
+        if task.role == "git" and payload.message.startswith("/git "):
+            stage(browse.draft(db, agent, owner, payload.message, app.config))
         if not row["draft"]:
-            stage(domains.answer(task.role, agent, payload, history, lookup, invoke))
+            try:
+                result = execution.dispatch(
+                    task,
+                    domains.SPECIALISTS[task.role].SKILL,
+                    agent,
+                    payload,
+                    history,
+                    lookup,
+                    invoke,
+                    workflow_id=wid,
+                    request_id=row["request_id"],
+                )
+            except PermissionError:
+                raise ContractFailure from None
+            if result.provider_error:
+                raise InferenceFailure(result.provider_error)
+            if result.status == "timed_out":
+                raise TimeoutError
+            if result.status != "success":
+                raise ContractFailure
+            stage(result.data.model_dump(exclude_unset=True))
         result = row["draft"]
         return {
             "evidence": result.get("citations", []),
@@ -194,6 +238,12 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
     @node("review")
     def check(task: AgentInput):
         state = task.state
+        if lessons.QUERY.search(payload.message) and not lessons.supported(
+            db, owner, repo, agent, state.get("evidence", [])
+        ):
+            return {"review_outcome": "stale"}
+        if not reviewer.verify_git(db, owner, agent, row["draft"], app.config):
+            return {"review_outcome": "stale"}
         return reviewer.check(state, db, owner, repo, allowed, agent)
 
     @node("respond")

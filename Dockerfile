@@ -20,6 +20,7 @@ RUN grep -Ev '^(notebook|nbconvert|ruff)==' requirements.txt > runtime.txt && \
 
 # Final production stage
 FROM python:3.12-slim AS runner
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 

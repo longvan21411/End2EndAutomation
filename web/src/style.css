@@ -1061,3 +1061,17 @@ dialog .primary {
 .agent-grid dt::first-letter {
     text-transform: uppercase;
 }
+
+.git-monitor {
+    margin-block: 0.75rem;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow: auto;
+}
+.git-monitor summary {
+    cursor: pointer;
+    padding-block: 0.4rem;
+}
+.git-monitor code {
+    white-space: normal;
+}

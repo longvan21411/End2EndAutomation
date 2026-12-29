@@ -1,5 +1,9 @@
 # Agent architecture roadmap
 
+The [React/Node.js Expert roadmap](react-node-agent/IMPLEMENTATION_PLAN.md) has its own 17 phases. Start with **Implement React Node Agent Phase 01**.
+
+The separate [Git Agent Expert roadmap](git-agent/IMPLEMENTATION_PLAN.md) uses **Git Agent Phase NN** for its 17 phases.
+
 For project knowledge and evaluation, see the separate [Agent Knowledge roadmap](AGENT_KNOWLEDGE.md#knowledge-roadmap).
 
 These milestones track the agent work separately from the numbered AI implementation guides. Verify each row before starting the next.

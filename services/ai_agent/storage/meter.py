@@ -57,7 +57,7 @@ def invoke(client, messages, deployment):
 
 
 @contextmanager
-def collect(db, owner, request_id, step, workflow=None, role=None, attempt=None):
+def collect(db, owner, request_id, step, workflow=None, role=None, attempt=None, git_job=None):
     calls = []
     event = {}
     token = _current.set(calls)
@@ -87,8 +87,8 @@ def collect(db, owner, request_id, step, workflow=None, role=None, attempt=None)
                     """INSERT INTO ai_agent_token_usage
                     (owner_id,request_id,workflow_id,event_id,agent_role,step,attempt,
                      provider,model,document_id,revision,input_tokens,output_tokens,total_tokens,
-                     duration_ms,status,usage_source,created_at)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                     duration_ms,status,usage_source,created_at,git_job_id)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                     [
                         (
                             owner,
@@ -99,6 +99,7 @@ def collect(db, owner, request_id, step, workflow=None, role=None, attempt=None)
                             "index" if call[2] else step,
                             attempt,
                             *call,
+                            git_job,
                         )
                         for call in calls
                     ],

@@ -19,6 +19,10 @@ class Unavailable(Exception):
     pass
 
 
+class ModelUnavailable(Unavailable):
+    pass
+
+
 class Options(BaseModel):
     directory: Path
     host: str = Field(pattern=r"^[a-zA-Z0-9._-]+$")

@@ -864,6 +864,9 @@ function Workspace({
                                             choose={startAgent}
                                             api={api}
                                             refresh={loadDirectory}
+                                            logs={(id) =>
+                                                navigate("System logs", id)
+                                            }
                                             tokens={(id) =>
                                                 navigate("Agent tokens", id)
                                             }
@@ -1079,6 +1082,7 @@ function Workspace({
                                         }
                                     >
                                         <Thread
+                                            api={api}
                                             focusMessage={focusMessage}
                                             inspect={(id) =>
                                                 navigate("Agent tokens", id)

@@ -20,6 +20,8 @@ from .agents import registry
 from .agents.system import planner
 from .config import BMFSettings, load_config
 from .core.llm import build_client, infer
+from .git import actions, browse, connections, evaluation, indexing, lessons, synchronization
+from .git import monitor as git_metrics
 from .limits import RateLimit
 from .rag import decision, ingest, retrieve
 from .schemas import (
@@ -36,6 +38,7 @@ from .storage import (
     chat,
     documents,
     explorer,
+    git_sources,
     management,
     memory,
     meter,
@@ -379,6 +382,13 @@ def owned(view=None, *, schema=None):
             return error(
                 400, "invalid_document", "Check file content, format and extraction limits."
             )
+        except ingest.ModelUnavailable:
+            return error(
+                503,
+                "minilm_unavailable",
+                "MiniLM embedding model unavailable. Check System status.",
+                True,
+            )
         except ingest.Unavailable:
             return error(503, "rag_unavailable", "Document storage or indexing unavailable.", True)
         except chat.MissingSession:
@@ -452,8 +462,16 @@ def agent_admin():
 @ai_agent_bp.get("/agents/management")
 @owned
 def manage_agents(db, owner, **kwargs):
+    from .tools.registry import permissions
+
     return management.describe(
-        db, owner, agent_directory(db), g.ai_subject, agent_admin(), repository_access()
+        db,
+        owner,
+        agent_directory(db),
+        g.ai_subject,
+        agent_admin(),
+        repository_access(),
+        permissions(current_app.config["AI_AGENT_TOOL_PERMISSIONS"], g.ai_subject),
     )
 
 
@@ -469,6 +487,45 @@ def agent_monitor(db, owner, identifier, section, cursor, limit):
         rows = store.listing(db, owner, None, cursor, limit + 1, agent_id=identifier)
         return collection(rows, limit, "workflow_id")
     return {"items": token_report.agent_usage(db, owner, identifier), "next_cursor": None}
+
+
+def git_profile(db, identifier):
+    agent = assistants(db).get(identifier)
+    if not agent or not agent.can("git", "git_review"):
+        raise AgentDenied
+    return agent
+
+
+@ai_agent_bp.get("/agents/<identifier>/git/sources")
+@owned
+def git_inventory(db, owner, identifier, cursor, limit):
+    agent = git_profile(db, identifier)
+    rows = git_sources.inventory(db, owner, repository_access(), agent, cursor, limit + 1)
+    for row in rows:
+        if row["reviewed_at"]:
+            row["reviewed_at"] = row["reviewed_at"].isoformat()
+    return collection(rows, limit, "document_id")
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/sources/<uuid:did>/review")
+@owned(schema=git_sources.Review)
+def review_git_source(db, owner, identifier, did, payload):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        with db.transaction():
+            db.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("profile:" + identifier,)
+            )
+            agent = git_profile(db, identifier)
+            git_sources.review(db, owner, repository_access(), agent, did, payload)
+    except ValueError:
+        return error(400, "invalid_topic", "Select a topic for this User Agent.")
+    except (chat.Conflict, psycopg.errors.UniqueViolation):
+        return error(
+            409, "review_conflict", "Source changed or already reviewed. Refresh the inventory."
+        )
+    return "", 204
 
 
 @ai_agent_bp.get("/agents/<identifier>/versions")
@@ -710,6 +767,53 @@ def playground_profile(db, owner, payload):
     return agent
 
 
+def git_pin(db, agent, rid, ref, skill):
+    current = repository_profile(db, agent.id)
+    item = next(connections.assigned(db, agent.id, g.ai_subject, identifier=rid), None)
+    if (
+        not item
+        or skill not in browse.BROWSE
+        or skill not in item[2]
+        or skill not in item[1].operations
+        or not current.can("git", skill)
+        or not agent.can("git", skill)
+        or ref not in item[0].refs
+    ):
+        raise AgentDenied
+    try:
+        return item[0].revision, item[1].resolve(ref)
+    except connections.Unavailable:
+        raise AgentDenied from None
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/pin")
+@owned(schema=browse.Read)
+def git_revision(db, owner, identifier, payload):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        _, sha = git_pin(
+            db, repository_profile(db, identifier), UUID(payload.repo), payload.ref, payload.skill
+        )
+    except ValueError:
+        raise AgentDenied from None
+    return {"revision": sha}
+
+
+@ai_agent_bp.route("/agents/<identifier>/git/evaluations", methods=["GET", "POST"])
+@owned
+def git_evaluations(db, owner, identifier, **kwargs):
+    if not agent_admin():
+        raise AgentDenied
+    agent = repository_profile(db, identifier)
+    if request.method == "POST":
+        key = request.headers.get("Idempotency-Key")
+        if not key or invalid_key(key):
+            return error(400, "invalid_request", "Supply an evaluation key.")
+        evaluation.run(db, owner, agent, "manual:" + key)
+    return evaluation.report(db, owner, agent)
+
+
 @ai_agent_bp.post("/agents/playground")
 @owned(schema=management.Playground)
 def playground(db, owner, payload):
@@ -728,11 +832,40 @@ def playground(db, owner, payload):
             return error(
                 400, "invalid_request", "Check the agent, access list and document skills."
             )
+        git_read = None
+        if payload.prompt.startswith("/git "):
+            try:
+                git_read = browse.command(payload.prompt)
+                rid = UUID(git_read.repo)
+                policy_revision, sha = git_pin(db, agent, rid, git_read.ref, git_read.skill)
+                if (
+                    git_read.revision != sha
+                    or git_read.matches
+                    or browse.SECRET.search(payload.prompt)
+                ):
+                    raise AgentDenied
+            except (ValueError, TypeError):
+                raise AgentDenied from None
         session = agent_versions.create_session(db, owner, "Playground · " + agent.name, agent)
         sid = session["session_id"]
         db.execute("UPDATE ai_sessions SET playground=true WHERE session_id=%s", (sid,))
         turn = ChatRequest(session_id=sid, message=payload.prompt)
         row, _ = store.begin(db, owner, turn, key)
+        if git_read:
+            db.execute(
+                """INSERT INTO ai_git_playground
+            (workflow_id,repository_id,revision,ref,sha,skill,configuration)
+            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                (
+                    row["workflow_id"],
+                    rid,
+                    policy_revision,
+                    git_read.ref,
+                    sha,
+                    git_read.skill,
+                    agent.configuration_version,
+                ),
+            )
 
     # Only this authenticated request may execute the validated draft. No action,
     # scheduling, follow-up turn or background retry can use a stored snapshot.
@@ -752,6 +885,11 @@ def playground(db, owner, payload):
             (row["workflow_id"],),
         )
         result["failure"] = response[0]["error"]["message"]
+    if git_read and isinstance(response, dict):
+        result["git_references"] = [
+            t["result"] for t in response.get("tools_used", []) if t["name"] == git_read.skill
+        ]
+        result["git_answer"] = response.get("answer")
     finished = store.get(db, owner, row["workflow_id"])
     result.update(
         status=finished["status"],
@@ -781,6 +919,15 @@ def submit_chat(db, owner, payload):
         return error(400, "invalid_request", "Conflicting retrieval options.")
     agent = session_agent(db, owner, payload.session_id)
     if not agent.permits(payload):
+        raise AgentDenied
+    if lessons.QUERY.search(payload.message) and (
+        not agent.can("git", "git_review")
+        or not agent.sources
+        or payload.use_documents is False
+        or payload.source in decision.PERSONAL
+    ):
+        raise AgentDenied
+    if payload.message.startswith("/git ") and (payload.scheduled_for or "git" not in agent.skills):
         raise AgentDenied
     if payload.scheduled_for:
         if not key or payload.scheduled_for > datetime.now(UTC) + timedelta(days=7):
@@ -862,6 +1009,8 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
     allowed = permissions(current_app.config["AI_AGENT_TOOL_PERMISSIONS"], g.ai_subject)
 
     agent = playground_agent or session_agent(db, owner, sid)
+    if background and payload.message.startswith("/git "):
+        raise AgentDenied
     if not agent.permits(payload):
         raise AgentDenied
     repo = agent.can("research", "repository") and repository_access()
@@ -872,6 +1021,17 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
         require_specialist(agent, payload, history)
     payload = effective_payload(agent, payload)
 
+    lesson_query = lessons.QUERY.search(payload.message)
+    if lesson_query:
+        if (
+            playground_agent
+            or not agent.can("git", "git_review")
+            or payload.use_documents is False
+            or not agent.sources
+        ):
+            raise AgentDenied
+        payload = payload.model_copy(update={"use_documents": True})
+
     def lookup(source, query):
         if source != "documents" and source not in agent.sources:
             return []
@@ -881,6 +1041,10 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             return []
         if source in decision.PERSONAL:
             return memory.recall(db, rag_options(), owner, source, query, payload.top_k)
+        if lesson_query:
+            return lessons.lookup(
+                db, owner, repo, git_profile(db, agent.id), query, payload.top_k, source
+            )
         matches = retrieve.search(
             db,
             rag_options(),
@@ -1210,3 +1374,258 @@ def token_dashboard(db, owner, payload):
 @owned
 def token_detail(db, owner, identifier, **kwargs):
     return token_report.detail(db, owner, identifier)
+
+
+def repository_profile(db, identifier):
+    agent = assistants(db).get(identifier)
+    if not agent or not agent.skills.get("git"):
+        raise AgentDenied
+    return agent
+
+
+@ai_agent_bp.get("/agents/<identifier>/git/repositories")
+@owned
+def git_repositories(db, owner, identifier, cursor, limit):
+    agent = repository_profile(db, identifier)
+    rows = [
+        r
+        for r in connections.assigned(db, identifier, g.ai_subject, agent_admin())
+        if not cursor or UUID(r["repository_id"]) < cursor
+    ][: limit + 1]
+    for row in rows:
+        row["write_grants"] = [
+            skill for skill in row["write_grants"] if approver() and agent.can("git", skill)
+        ]
+        row["grants"] = [skill for skill in row["grants"] if agent.can("git", skill)]
+        row["repository_id"] = UUID(row["repository_id"])
+    return collection(rows, limit, "repository_id")
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/repositories/<any(test,save):operation>")
+@owned(schema=connections.Policy)
+def configure_repository(db, owner, identifier, operation, payload):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        agent = repository_profile(db, identifier)
+        if payload.repository_id and not next(
+            connections.assigned(db, identifier, g.ai_subject, True, payload.repository_id), None
+        ):
+            raise AgentDenied
+        adapter = connections.provider(identifier, g.ai_subject, payload)
+        result = {"sha": adapter.resolve(payload.branch), "operations": adapter.operations}
+        if operation == "save":
+            result.update(
+                connections.save(db, identifier, owner, payload, agent.skills["git"], adapter)
+            )
+        return result
+    except connections.Unavailable:
+        return error(
+            400,
+            "git_unavailable",
+            "Check the approved target, credentials, revision and access policy.",
+        )
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/repositories/read")
+@owned(schema=browse.Read)
+def git_read(db, owner, identifier, payload):
+    agent = repository_profile(db, identifier)
+    try:
+        return browse.execute(db, agent, g.ai_subject, payload, current_app.config)
+    except browse.Stale:
+        return error(
+            409,
+            "git_stale",
+            "Snapshot unavailable or changed. Index this ref and repeat the search.",
+        )
+    except browse.Clarify:
+        return error(400, "ambiguous_repository", "Select one repository by ID.")
+    except browse.Unsupported:
+        return error(400, "unsupported_operation", "Unsupported by this provider.")
+    except connections.Unavailable:
+        return error(403, "git_unavailable", "Check access, path, revision and read limits.")
+
+
+def index_access(db, identifier, rid, ref=None, *, sync=False):
+    agent = repository_profile(db, identifier)
+    item = next(connections.assigned(db, identifier, g.ai_subject, identifier=rid), None)
+    required = [indexing.SKILL]
+    if sync:
+        required.append(synchronization.SKILL)
+    if not item or any(not agent.can("git", skill) or skill not in item[2] for skill in required):
+        raise AgentDenied
+    p, adapter, _ = item
+    if (
+        ref is not None
+        and ref not in p.refs
+        or not {"source", "configuration"}.intersection(p.options)
+    ):
+        raise AgentDenied
+    return p, adapter
+
+
+@ai_agent_bp.get("/agents/<identifier>/git/repositories/<uuid:rid>/index")
+@owned
+def git_index_status(db, owner, identifier, rid, cursor, limit):
+    p, _ = index_access(db, identifier, rid)
+    return {"jobs": indexing.status(db, p)}
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/repositories/<uuid:rid>/index")
+@owned(schema=indexing.IndexRequest)
+def git_repository_index(db, owner, identifier, rid, payload):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        return indexing.build(
+            db,
+            rag_options(),
+            identifier,
+            owner,
+            g.request_id,
+            payload.ref,
+            lambda: index_access(db, identifier, rid, payload.ref),
+        )
+    except indexing.Busy:
+        return error(409, "index_busy", "Repository indexing is already running.")
+    except connections.Unavailable:
+        return error(
+            503, "index_failed", "Index unavailable. Check repository access and job status."
+        )
+
+
+def sync_access(db, identifier, rid, ref, *, scheduled=False):
+    if (
+        not agent_admin()
+        or scheduled
+        and not schedule_allowed(g.ai_subject)
+        or g.ai_subject not in configured_users(current_app.config["AI_AGENT_TOKEN"] or "")
+    ):
+        raise AgentDenied
+    return index_access(db, identifier, rid, ref, sync=True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/repositories/<uuid:rid>/sync")
+@owned(schema=synchronization.Request)
+def git_repository_sync(db, owner, identifier, rid, payload):
+    def authorize():
+        return sync_access(db, identifier, rid, payload.ref, scheduled=payload.action == "schedule")
+
+    p, adapter = authorize()
+    try:
+        if payload.action == "status":
+            result = synchronization.status(db, p, adapter, payload.ref)
+            if authorize()[0] != p:
+                raise AgentDenied
+            return {**result, "can_schedule": schedule_allowed(g.ai_subject)}
+        if payload.action == "run":
+            return synchronization.run(
+                db, rag_options(), identifier, rid, payload.ref, owner, g.request_id, authorize
+            )
+        return synchronization.configure(db, identifier, p, owner, payload)
+    except indexing.Busy:
+        return error(409, "sync_busy", "Repository refresh already running.")
+    except connections.Unavailable:
+        return error(503, "sync_failed", "Refresh incomplete. Check access and sync status.")
+
+
+@ai_agent_bp.get("/agents/<identifier>/git/<any(lessons,approved):view>")
+@owned
+def git_lessons(db, owner, identifier, view, cursor, limit):
+    agent = git_profile(db, identifier)
+    rows = lessons.listing(
+        db,
+        owner,
+        repository_access(),
+        agent,
+        cursor,
+        limit + 1,
+        agent_admin() and approver(),
+        view == "approved",
+    )
+    return collection(rows, limit, "lesson_id")
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/lessons", defaults={"lid": None})
+@ai_agent_bp.post("/agents/<identifier>/git/lessons/<uuid:lid>")
+@owned
+def git_lesson_change(db, owner, identifier, lid, **kwargs):
+    if lid and not (agent_admin() and approver()):
+        raise AgentDenied
+    try:
+        payload = (lessons.Decision if lid else lessons.Proposal).model_validate(
+            request.get_json(silent=True)
+        )
+        with db.transaction():
+            db.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("profile:" + identifier,)
+            )
+            agent = git_profile(db, identifier)
+            if lid:
+                return lessons.decide(db, owner, repository_access(), agent, lid, payload)
+            return lessons.propose(db, owner, repository_access(), agent, payload)
+    except ValueError:
+        return error(
+            400, "invalid_lesson", "Choose reviewed, safe evidence and confirm the action."
+        )
+
+
+@ai_agent_bp.post("/git/monitor")
+@owned(schema=git_metrics.Query)
+def git_monitor(db, owner, payload):
+    profiles = [
+        a
+        for a in assistants(db).values()
+        if a.skills.get("git") and (not payload.project or a.id == payload.project)
+    ]
+    if (payload.project and not profiles) or (payload.view == "overview" and not payload.project):
+        raise AgentDenied
+    data = git_metrics.report(db, owner, g.ai_subject, profiles, payload, rag_options())
+    current = assistants(db)
+    if any(current.get(a.id) != a for a in profiles):
+        raise AgentDenied
+    return data
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/actions")
+@owned(schema=actions.Proposal)
+def git_propose(db, owner, identifier, payload):
+    if not approver():
+        raise AgentDenied
+    try:
+        return actions.propose(db, repository_profile(db, identifier), g.ai_subject, owner, payload)
+    except actions.INVALID:
+        return error(
+            409, "git_action_denied", "Check grants, managed branch, source and pending changes."
+        )
+
+
+@ai_agent_bp.post("/agents/<identifier>/git/actions/<uuid:aid>")
+@owned(schema=actions.Decision)
+def git_decide(db, owner, identifier, aid, payload):
+    if not approver():
+        raise AgentDenied
+    try:
+        result = actions.decide(
+            db,
+            repository_profile(db, identifier),
+            g.ai_subject,
+            owner,
+            aid,
+            payload,
+            lambda: assistants(db).get(identifier),
+        )
+        if result["status"] in {"denied", "blocked"}:
+            return error(409, "git_action_denied", "Invalid, consumed or blocked action.")
+        return result
+    except actions.INVALID:
+        raise AgentDenied from None
+
+
+@ai_agent_bp.get("/agents/<identifier>/git/repositories/<uuid:rid>/actions")
+@owned
+def git_action_history(db, owner, identifier, rid, **kwargs):
+    if not approver():
+        raise AgentDenied
+    return actions.history(db, repository_profile(db, identifier), g.ai_subject, owner, rid)

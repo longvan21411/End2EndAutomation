@@ -2,7 +2,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ..rag.embeddings import Chroma
-from ..rag.ingest import Unavailable, digest, original, split
+from ..rag.ingest import ModelUnavailable, Unavailable, digest, original, split
 from .chat import lock
 from .meter import indexing
 
@@ -171,11 +171,21 @@ def index(db, options, owner, source, data, *, force=False):
                 (rev, checksum, len(chunks), embedding_tokens, did),
             ).fetchone()
     except (Unavailable, OSError, psycopg.Error) as exc:
-        db.execute(
-            """UPDATE ai_documents SET status='failed',error='Indexing failed'
-                   WHERE document_id=%s""",
-            (did,),
+        reason = (
+            "MiniLM embedding model unavailable"
+            if isinstance(exc, ModelUnavailable)
+            else "ChromaDB vector indexing unavailable"
+            if isinstance(exc, Unavailable)
+            else "Original file storage unavailable"
+            if isinstance(exc, OSError)
+            else "PostgreSQL indexing failed"
         )
+        db.execute(
+            "UPDATE ai_documents SET status='failed',error=%s WHERE document_id=%s",
+            (reason, did),
+        )
+        if isinstance(exc, Unavailable):
+            raise
         raise Unavailable from exc
     cleanup(db, options, result)
     return result, 201 if rev == 1 else 200

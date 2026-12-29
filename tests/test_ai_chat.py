@@ -345,6 +345,46 @@ class PostgresTests(unittest.TestCase):
         self.assertNotIn(profile["id"], str(self.client.get(path, headers=ALICE).json))
         self.client.delete(BASE + "/sessions/" + sid, headers=ALICE)
 
+    def test_git_profile_access(self):
+        from services.ai_agent.agents.registry import CORE
+
+        app.config["AI_AGENT_ADMINS"] = "alice"
+        app.config["AI_AGENT_TOOL_PERMISSIONS"] = '{"alice":[]}'
+        path = BASE + "/agents"
+        key = "git_test_" + uuid4().hex
+        profile = {
+            "id": key,
+            "name": "Git test",
+            "instructions": "Review Git",
+            "skills": {**CORE, "tool": ["chat", "calculate"], "git": ["git_review"]},
+        }
+        data = {"profile": profile, "enabled": True, "revision": 0}
+        self.assertEqual(self.client.post(path, headers=ALICE, json=data).status_code, 201)
+
+        def grants():
+            catalog = self.client.get(path + "/management", headers=ALICE).json
+            return next(a for a in catalog["user"] if a["id"] == key)["effective_skills"]
+
+        self.assertEqual(grants()["tool"], ["chat"])
+        self.assertEqual(grants()["git"], ["git_review"])
+        sid = self.client.post(BASE + "/sessions", headers=ALICE, json={"agent_id": key}).json[
+            "session_id"
+        ]
+        self.addCleanup(self.client.delete, BASE + "/sessions/" + sid, headers=ALICE)
+        invoke = self.factory.return_value.invoke
+        invoke.return_value = AIMessage(content="Reviewed", usage_metadata=USAGE)
+        self.assertEqual(self.send(sid, "Explain Git").status_code, 200)
+        self.assertIn("Git specialist", invoke.call_args.args[0][0].content)
+        del profile["skills"]["git"]
+        data["revision"] = 1
+        self.assertEqual(self.client.put(path + "/" + key, headers=BOB, json=data).status_code, 403)
+        self.assertEqual(
+            self.client.put(path + "/" + key, headers=ALICE, json=data).status_code, 200
+        )
+        self.assertNotIn("git", grants())
+        self.assertEqual(self.send(sid, "Explain Git").status_code, 403)
+        invoke.assert_called_once()
+
     def test_managed_revisions(self):
         from services.ai_agent.agents.registry import CORE
 
@@ -472,7 +512,9 @@ class PostgresTests(unittest.TestCase):
         catalog = self.client.get(BASE + "/agents", headers=ALICE).json
         version = catalog["user"][-1]["version"]
         approvals = [s["name"] for s in catalog["skills"] if s["requires_approval"]]
-        self.assertEqual(approvals, ["rename_session"])
+        from services.ai_agent.git.write_catalog import WRITES
+
+        self.assertCountEqual(approvals, ["rename_session", *WRITES])
         self.factory.return_value.invoke.side_effect = TimeoutError
         reply = self.send(original, "hello")
         self.assertEqual(reply.status_code, 504, reply.json)

@@ -1,3 +1,4 @@
+import { GitResult } from "./git-result";
 import { AgentSummary, Sources, type UserAgent } from "./agents";
 import type { Api } from "./api";
 import { SystemRegistry } from "./registry";
@@ -161,7 +162,7 @@ function Answer({ text }: { text: string }) {
     );
 }
 
-function Reply({ message: m }: { message: Message }) {
+function Reply({ message: m, api }: { message: Message; api: Api }) {
     return (
         <>
             <Answer text={m.content} key={m.content} />
@@ -170,25 +171,31 @@ function Reply({ message: m }: { message: Message }) {
                     <FileText size={14} />[{c.reference}] {locationOf(c)}
                 </span>
             ))}
-            {m.tools_used?.map((t) => (
-                <details key={t.call_id}>
-                    <summary>
-                        <Wrench size={14} /> {t.name} · {t.status}
-                    </summary>
-                    <pre>{JSON.stringify(t.result, null, 2)}</pre>
-                </details>
-            ))}
+            {m.tools_used?.map((t) =>
+                t.name.startsWith("git_") ? (
+                    <GitResult key={t.call_id} api={api} reference={t.result} />
+                ) : (
+                    <details key={t.call_id}>
+                        <summary>
+                            <Wrench size={14} /> {t.name} · {t.status}
+                        </summary>
+                        <pre>{JSON.stringify(t.result, null, 2)}</pre>
+                    </details>
+                ),
+            )}
         </>
     );
 }
 
 export function Thread({
+    api,
     focusMessage,
     inspect,
     messages,
     pending,
 }: {
     focusMessage: { current: string };
+    api: Api;
     inspect: (id: string) => void;
     messages: Message[];
     pending: string;
@@ -235,7 +242,7 @@ export function Thread({
                                 </p>
                             }
                         >
-                            <Reply message={m} />
+                            <Reply message={m} api={api} />
                             <button
                                 className="token-link"
                                 onClick={() => inspect(m.message_id)}

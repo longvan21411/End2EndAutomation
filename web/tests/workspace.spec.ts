@@ -978,3 +978,334 @@ test("admin compares and restores the built-in profile with a new revision", asy
     await expect(page.getByLabel("Enabled for Chat")).toBeChecked();
     await expect(page.getByLabel("Enable Git role")).not.toBeChecked();
 });
+
+test("Git system detail, permissions, failure recovery and account change", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await page.route("**/agents/management", (r) => r.abort(), { times: 1 });
+    await button(page, "Agent Management").click();
+    await button(page, "Try again").click();
+    async function view() {
+        await button(page, "System Agents").click();
+        await page
+            .locator(".agent-grid article")
+            .filter({ hasText: "Git Agent" })
+            .getByText("View details")
+            .press("Enter");
+    }
+    await view();
+    const panel = page.locator(".system-detail");
+    await expect(panel).toContainText(
+        "See Repositories for approved connections",
+    );
+    await expect(panel).toContainText("Deployment managed");
+    await panel.getByRole("combobox").selectOption("fleat");
+    await button(page, "Skills").press("Enter");
+    await expect(panel).toContainText("Not granted");
+    await expect(panel).toContainText("message, source");
+    await page.setViewportSize({ width: 375, height: 740 });
+    expect(
+        await panel.evaluate((e) => e.scrollWidth <= e.clientWidth),
+    ).toBeTruthy();
+    await button(page, "Configure FLeaT Agent").click();
+    await page.getByLabel("Enable Git role").check();
+    await button(page, "Save agent").click();
+    await button(page, "Permissions").click();
+    await expect(panel.locator("dd").first()).toHaveText("git_review");
+    await page.reload();
+    await view();
+    await panel.getByRole("combobox").selectOption("fleat");
+    await button(page, "Permissions").click();
+    await expect(panel.locator("dd").nth(1)).toHaveText("git_review");
+    await button(page, "Configure FLeaT Agent").click();
+    await page.getByLabel("Enable Git role").uncheck();
+    await button(page, "Save agent").click();
+    await button(page, "Permissions").click();
+    await expect(panel.locator("dd").nth(1)).toHaveText("None");
+    await page.setViewportSize({ width: 1200, height: 790 });
+    await button(page, "Disconnect").click();
+    await expect(button(page, "Connect")).toBeVisible();
+    await expect(panel).toHaveCount(0);
+    await login(page, process.env.TEST_READER!);
+    await button(page, "Agent Management").click();
+    await view();
+    await expect(panel).toContainText("Read only");
+    await expect(panel.getByText(/Configure/)).toHaveCount(0);
+});
+
+test("Git source review follows the active revision and project grant", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "Git Agent" })
+        .getByText("View details")
+        .click();
+    await button(page, "Indexing").click();
+    const inventory = page.locator(".git-inventory");
+    const file = {
+        name: "git-basics.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("A Git branch points to a commit."),
+    };
+    await inventory.locator('input[type="file"]').setInputFiles(file);
+    await expect(inventory).toContainText("Indexed git-basics.md");
+    const source = inventory.locator("article").filter({ hasText: file.name });
+    await expect(source).toContainText("MiniLM tokens");
+    await inventory.locator('input[type="file"]').setInputFiles(file);
+    await expect(inventory).toContainText("Already indexed");
+    await button(page, "Knowledge").click();
+    await source.getByText(/Preview ·/).click();
+    await expect(source).toContainText("A Git branch points to a commit.");
+    await source.getByText("Review revision 1").click();
+    await source.getByLabel("Topic").selectOption("Branches");
+    await source.getByLabel("Source owner").fill("Example team");
+    await source.getByRole("checkbox").check();
+    await button(page, "Record review").click();
+    await expect(source).toContainText("Reviewed · Branches · Example team");
+    await inventory.getByText(/Git lessons ·/).click();
+    await inventory.getByLabel(/I nominate/).check();
+    await button(page, "Propose lesson").click();
+    await inventory
+        .getByLabel("Decision reason")
+        .selectOption("Verified against source");
+    await button(page, "approve lesson").click();
+    await expect(inventory).toContainText("v1 · published");
+    await button(page, "Indexing").click();
+    await button(page, "Reindex git-basics.md").click();
+    await expect(source).toContainText("Review needed");
+    await expect(source).toContainText("Revision 2");
+    await page
+        .locator(".system-detail .agent-bar select")
+        .selectOption("fleat");
+    await expect(page.locator(".system-detail")).toContainText(
+        "Git review is unavailable",
+    );
+    await expect(inventory).toHaveCount(0);
+});
+
+test("Git repository test, save and revision", async ({ page }) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "Git Agent" })
+        .getByText("View details")
+        .click();
+    await button(page, "Repositories").click();
+    const panel = page.locator(".git-connections");
+    await panel.getByLabel("Repository name").fill("Team project");
+    await panel.getByLabel("Approved URL or local alias").fill("demo");
+    await panel.getByLabel("Assigned accounts").fill("browser");
+    await button(page, "Test connection").click();
+    await expect(panel).toContainText("Connected without saving");
+    await expect(panel).toContainText("No assigned repositories");
+    await button(page, "Save repository").click();
+    await expect(panel).toContainText("Team project · local · v1");
+    await button(page, "Edit policy").click();
+    await panel.getByLabel("documentation").check();
+    await button(page, "Save repository").click();
+    await expect(panel).toContainText("Team project · local · v2");
+});
+test("Git committed file in a project chat", async ({ page }) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "Git Agent" })
+        .getByText("View details")
+        .click();
+    await page
+        .locator(".system-detail")
+        .getByRole("combobox")
+        .selectOption("fleat");
+    await button(page, "Configure FLeaT Agent").click();
+    await page.getByLabel("git_file_read", { exact: true }).check();
+    await page.getByLabel("git_commit_history", { exact: true }).check();
+    await page.getByLabel("git_repository_index", { exact: true }).check();
+    await page.getByLabel("git_symbol_search", { exact: true }).check();
+    await page.getByLabel("git_diff_analysis", { exact: true }).check();
+    await page.getByLabel("git_conflict_analysis", { exact: true }).check();
+    await page.getByLabel("git_impact_analysis", { exact: true }).check();
+    await page.getByLabel("git_repository_sync", { exact: true }).check();
+    await page
+        .getByLabel("git_branch_create (approval required)", { exact: true })
+        .check();
+    await page.getByLabel("git_pr_list", { exact: true }).check();
+    await button(page, "Save agent").click();
+    await button(page, "Repositories").click();
+    const panel = page.locator(".git-connections");
+    await panel.getByLabel("Repository name").fill("Project");
+    await panel.getByLabel("Approved URL or local alias").fill("demo");
+    await panel.getByLabel("Assigned accounts").fill("browser");
+    await panel.getByLabel("Allowed refs").fill("main,baseline,agent/browser");
+    await panel.getByLabel("git_branch_create", { exact: true }).check();
+    await panel.getByLabel("history", { exact: true }).check();
+    await expect(panel.getByLabel("pull requests")).toBeEnabled();
+    await panel.getByLabel("source", { exact: true }).check();
+    await panel.getByLabel("documentation").check();
+    await button(page, "Save repository").click();
+    await expect(panel).toContainText("Project · local · v1");
+    await panel.getByText("Managed Git actions").click();
+    await button(page, "Preview operation").click();
+    await expect(panel).toContainText("Review git_branch_create");
+    await button(page, "Reject operation").click();
+    await expect(panel).toContainText("git_branch_create · rejected");
+    await button(page, "Preview operation").click();
+    await button(page, "Approve this operation once").click();
+    await expect(panel).toContainText("git_branch_create · verified");
+    await button(page, "Indexing").click();
+    await button(page, "Index snapshot").click();
+    await expect(page.getByText("Snapshot published.")).toBeVisible();
+    await expect(page.locator(".system-detail")).toContainText("1 symbols");
+    await button(page, "Index snapshot").click();
+    await expect(
+        page.getByText("Snapshot unchanged. No new embedding tokens."),
+    ).toBeVisible();
+    await button(page, "Sync now").click();
+    await expect(page.locator(".system-detail")).toContainText(
+        "manual · completed",
+    );
+    await button(page, "Enable automatic sync").click();
+    await expect(page.locator(".system-detail")).toContainText(
+        "Every 60 minutes",
+    );
+    await button(page, "Disable automatic sync").click();
+    await expect(page.locator(".system-detail")).toContainText(
+        "Automatic sync off",
+    );
+    await button(page, "Knowledge").click();
+    await expect(page.locator(".system-detail")).toContainText("ready · main");
+    await expect(button(page, "Index snapshot")).toHaveCount(0);
+    await button(page, "Evaluation").click();
+    await button(page, "Run evaluation").click();
+    await expect(page.locator(".system-detail")).toContainText(
+        "Passed · 250 cases",
+    );
+    await button(page, "Playground").click();
+    await button(page, "Pin revision").click();
+    await page.locator(".system-detail .playground summary").first().click();
+    await page.getByLabel("Test prompt").fill("/git file_read path=README.md");
+    await button(page, "Run test").click();
+    await button(page, "View Git result").click();
+    await expect(page.locator(".git-result")).toContainText("hello");
+    await button(page, "New chat").click();
+    await page.getByLabel("Chat agent").click();
+    await button(page, "Select FLeaT Agent").click();
+    const box = page.getByLabel("Message", { exact: true });
+    await box.fill("/git file_read path=README.md");
+    await box.press("Enter");
+    await button(page, "View Git result").click();
+    await expect(page.locator(".git-result")).toContainText("hello");
+    await box.fill("/git commit_history path=README.md");
+    await box.press("Enter");
+    await button(page, "View Git result").nth(1).click();
+    await expect(page.locator(".git-result").last()).toContainText(
+        "Author withheld",
+    );
+    await expect(page.locator(".git-result").last()).toContainText(
+        '"author": null',
+    );
+    await box.fill("/git symbol_search query=demo");
+    await box.press("Enter");
+    await button(page, "View Git result").nth(2).click();
+    const evidence = page.locator(".git-result").last();
+    await expect(evidence).toContainText("demo.py · lines 1–1");
+    await expect(evidence).toContainText("def demo(): return 42");
+    await page.reload();
+    await button(page, "View Git result").nth(2).click();
+    await expect(evidence).toContainText("Defines demo");
+    await box.fill("/git symbol_search query=MissingClass");
+    await box.press("Enter");
+    await expect(
+        page.getByText("No supporting code found in this repository and ref.", {
+            exact: true,
+        }),
+    ).toBeVisible();
+    await box.fill("/git diff_analysis base=baseline ref=main");
+    await box.press("Enter");
+    await button(page, "View Git result").nth(3).click();
+    await expect(evidence).toContainText("Endpoint comparison · Base baseline");
+    await expect(evidence).toContainText("demo.py · added");
+    await evidence.getByText(/Patch ·/).click();
+    await expect(
+        evidence.getByText("+def demo(): return 42", { exact: false }).first(),
+    ).toBeVisible();
+    await box.fill("/git conflict_analysis base=baseline ref=main");
+    await box.press("Enter");
+    await button(page, "View Git result").nth(4).click();
+    await expect(evidence).toContainText("Common ancestor");
+    await expect(evidence).toContainText("Three-way check · one-sided");
+    await expect(evidence).toContainText("Risk");
+    await expect(evidence).toContainText("Suggested resolution");
+    await box.fill("/git pr_list");
+    await box.press("Enter");
+    await expect(
+        page.getByText(/This Git operation is unsupported/),
+    ).toBeVisible();
+    await box.fill("/git impact_analysis base=baseline ref=main");
+    const impactRequest = page.waitForResponse((r) =>
+        r.url().endsWith("/chat"),
+    );
+    await box.press("Enter");
+    await button(page, "View Git result").nth(5).click();
+    await expect(evidence).toContainText("Indexed components");
+    await expect(evidence).toContainText("demo.py · demo");
+    const impactResponse = await impactRequest;
+    const wid = (await impactResponse.json()).workflow_id;
+    await button(page, "Agent activity").click();
+    await page
+        .locator(".activity .row")
+        .filter({ hasText: "/git impact_analysis" })
+        .first()
+        .click();
+    await expect(page.locator(".activity")).toContainText(
+        "Git · git_impact_analysis",
+    );
+    await button(page, "Agent Traceability").click();
+    await page
+        .getByLabel("Search traces")
+        .fill(impactResponse.headers()["x-request-id"]);
+    await page.locator(".trace-list button").first().click();
+    await expect(page.locator(".trace-detail")).toContainText(
+        "Reused conversation",
+    );
+    await expect(page.locator(".trace-detail")).toContainText("provider calls");
+    await button(page, "System logs").click();
+    await page.getByLabel("Search prompts or IDs").fill(wid);
+    await expect(page.locator(".system-logs")).toContainText(
+        "git_impact_analysis",
+    );
+    const log = await downloadLog(page, "Download logs JSON", "system-logs");
+    expect(JSON.stringify(log)).not.toContain("demo.py");
+    expect(JSON.stringify(log)).toContain("git_impact_analysis");
+    await button(page, "Agent tokens").click();
+    await button(page, "Git details").click();
+    await button(page, "Embedding usage").click();
+    await button(page, "Executions").click();
+    await expect(page.locator(".tokens")).toContainText("Standalone Git index");
+    await button(page, "System status").click();
+    await expect(page.locator(".git-monitor")).toContainText(
+        "Project · local · main · current",
+    );
+    await button(page, "Documents").click();
+    await expect(page.locator(".git-monitor")).toContainText("verified chunks");
+    await button(page, "Data Explorer").click();
+    await expect(page.locator(".git-monitor")).toContainText(
+        "bmf_git_source_code",
+    );
+    await button(page, "Refresh Git index rows and vector metadata").click();
+    await expect(page.locator(".git-monitor")).toContainText("demo.py");
+    await button(page, "Disconnect").click();
+    await expect(page.locator(".git-monitor")).toHaveCount(0);
+    await login(page, process.env.TEST_READER!);
+    await button(page, "Data Explorer").click();
+    await expect(page.getByText("Database navigator")).toBeVisible();
+    await expect(page.getByText(/Project · local · main/)).toHaveCount(0);
+});

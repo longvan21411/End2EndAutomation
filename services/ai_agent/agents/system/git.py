@@ -2,10 +2,15 @@
 
 import re
 
+from ...git.browse import BROWSE
+from ...git.indexing import SKILL as INDEX
+from ...git.synchronization import SKILL as SYNC
+from ...git.write_catalog import WRITES
+
 NAME = "Git"
 VERSION = 1
 SKILL = "git_review"
-SKILLS = {SKILL}
+SKILLS = {SKILL, INDEX, SYNC, *BROWSE, *WRITES}
 DEPENDENCIES = ["BMF", "Authorized retrieval for document questions"]
 MATCH = re.compile(r"\b(?:git|gitignore|gitlab|git rebase|git cherry-pick)\b", re.I)
 

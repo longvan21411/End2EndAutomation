@@ -17,3 +17,11 @@ Follow existing conventions, preserve unrelated work and keep secrets out of sou
 - “Implement AI Phase NN” or “Continue AI implementation” → follow [Continue implementation](bmf-ai-agents/docs/MASTER_PROMPT.md#continue-implementation). Use the named phase or the next incomplete one.
 
 Read only relevant references. A question about a phase does not start implementation.
+
+## Git Agent requests
+
+Use the separate [Git Agent Expert prompts](bmf-ai-agents/docs/git-agent/MASTER_PROMPT.md) for “Git Agent Phase NN”, ranges and “Continue Git Agent implementation”. Check the [Git Agent register](bmf-ai-agents/docs/git-agent/IMPLEMENTATION_STATUS.md) and open the linked guide. Verify each phase before advancing. “Show Git Agent progress”, review and verification requests leave tracked files unchanged. Keep Git Agent numbering separate from AI and Agent Knowledge phases.
+
+## React Node Agent requests
+
+Route “React Node Agent”, “React/Node.js Agent” and “React/Express Agent” phase requests to the [Expert prompts](bmf-ai-agents/docs/react-node-agent/MASTER_PROMPT.md) and [register](bmf-ai-agents/docs/react-node-agent/IMPLEMENTATION_STATUS.md). Use “Implement React Node Agent Phase NN” or an inclusive range. “Continue React Node Agent implementation” resumes one incomplete phase. Verify each phase before advancing. Questions, progress, review and verification leave tracked files unchanged. Keep this numbering separate from AI, Agent Knowledge and Git Agent phases.

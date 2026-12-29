@@ -39,6 +39,45 @@ def verify(db, owner, repo, candidate, agent=None):
     return row["excerpt"] if canonical == ref else None
 
 
+def verify_git(db, owner, agent, draft, config):
+    from ...git import browse
+
+    if not draft or draft.get("retrieval", {}).get("source") != "git":
+        return True
+    for call in draft.get("tools_used", []):
+        if (
+            call["name"] not in browse.SEARCH
+            and call["name"] not in browse.COMPARE
+            and call["name"] not in browse.REQUESTS
+            and call["name"] not in browse.IMPACT
+        ):
+            continue
+        try:
+            q = browse.Read.model_validate(call["result"]["query"])
+            if (
+                not q.revision
+                or (q.skill in browse.SEARCH and not q.matches)
+                or (q.skill in browse.COMPARE and not q.base_revision)
+                or q.skill != call["name"]
+                or call["result"]["agent"] != agent.id
+            ):
+                return False
+            subject = db.execute(
+                "SELECT subject FROM ai_principals WHERE owner_id=%s", (owner,)
+            ).fetchone()["subject"]
+            browse.execute(db, agent, subject, q, config)
+        except (
+            browse.Unavailable,
+            browse.Clarify,
+            browse.Unsupported,
+            KeyError,
+            TypeError,
+            ValueError,
+        ):
+            return False
+    return True
+
+
 def review_calls(calls, allowed):
     from .api import PROBES
 

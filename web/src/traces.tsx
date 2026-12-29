@@ -25,6 +25,7 @@ type Trace = {
     session_id: string | null;
     workflow_id: string | null;
     session_created: string | null;
+    prompt_sequence?: number;
     prompt_saved: string | null;
     reply_saved: string | null;
     prompt: string | null;
@@ -50,6 +51,7 @@ function requestLog(t: Trace) {
         session_id: t.session_id,
         workflow_id: t.workflow_id,
         session_created: t.session_created,
+        prompt_sequence: t.prompt_sequence,
         prompt_saved: t.prompt_saved,
         reply_saved: t.reply_saved,
         status: t.status,
@@ -166,6 +168,13 @@ function Detail({
                         )}
                     </div>
                     <code>Session · {sid}</code>
+                    {item.prompt_sequence && (
+                        <small>
+                            {item.prompt_sequence > 1
+                                ? "Reused conversation"
+                                : "First turn"}
+                        </small>
+                    )}
                     {item.agent_id && <code>User Agent · {item.agent_id}</code>}
                     <div className="trace-checks">
                         {[

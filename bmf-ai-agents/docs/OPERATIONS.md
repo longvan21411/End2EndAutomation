@@ -74,3 +74,28 @@ Watch for rising 429 and 5xx rates, dependency errors, repeated empty searches a
 - **Redaction and retention** — Access logs use route templates, AI responses disable caching and AI request IDs are server-generated. Do not enable SDK debug logs in production. Review ingress logs separately. Sessions and workflow history persist until deletion. Deleting a document hides citations but historical quotes may remain. Memory is opt-in. Set a deletion schedule for sessions, originals, vectors, logs and backups before shared use. See [deletion behavior](DATA_MODEL.md).
 - **401/403** — Check individual tokens, owner, approver membership and source permissions. **409** — Inspect pending workflows, active requests and idempotency keys. **413/415** — Check size, content and format. **503** — Check configuration, migration state, storage readiness and embedding download access. **504** — Check model timeouts and upstream connectivity. Retry interrupted workflows via the existing workflow endpoint. Never replay a write with a new key solely because a response was lost.
 - **Index cleanup** — After 202 deletion or interrupted indexing, retry the deletion or run `python -m services.ai_agent.reconcile_documents` and `python -m services.ai_agent.reconcile_memory` in the configured API environment. Review [MCP recovery](MCP.md) for tool outages.
+
+## Git Agent operations
+
+See the [Git release checks](git-agent/RELEASE.md) and [managed local setup](WEB.md#managed-local-actions). Start with an empty target list and a read-only mount. The test stack uses disposable repositories. Real Git stores and local mirrors are external to the Compose backup above. Include their refs and objects in the same quiesced backup. Review subjects, project boundaries, approved refs and content categories before reconnecting.
+
+### Rotate or revoke
+
+1. For urgent revocation, remove the target or writer on all workers, drain requests and stop scheduled sync. Disable the affected profile or remove assignments as appropriate. Disable compromised credentials at their issuer immediately.
+2. For routine rotation, issue a replacement read-only provider credential. Replace the secret behind the same AI_GIT_TOKEN reference in the secret manager and restart all API and worker processes. Never paste credentials into Chat, policy JSON or logs. Test connection and confirm a scoped read with a permitted identity and denial with another. Revoke the previous credential. A different credential alias requires a matching deployment target and repository connection.
+3. Rotate individual API tokens separately. Remove unused approver and writer identities. Review saved policies after any identity change. Recheck schedules and reindex if policy revisions changed.
+
+### Investigate and recover
+
+Check Git Overview, System status, System logs and Documents for denials, provider errors, sync lag and indexing failures. Use repository action history for writes. Alert on uncertain actions or dispatches older than the request timeout. Operators with authorized database access can inspect metadata without printing proposals.
+
+```sql
+SELECT project, repository_id, action_id, skill, status, decided_at
+FROM ai_git_actions
+WHERE status = 'uncertain'
+   OR (status = 'dispatching' AND decided_at < now() - interval '5 minutes');
+```
+
+Pause new work on an affected target. Preserve the action ID and events. Compare refs, reviewed commit, staging or review rows and mirror independently. Use **Verify without retry** under the original owner after restoring authorized access. A mismatch keeps the repository blocked. For a confirmed non-execution or conflicting ref, retain the block and escalate for audited operator repair. Never replay the approval, clear a lock on a guess, force push or overwrite an external ref from an old database snapshot.
+
+For rollback freeze all writers, keep the failed instance for investigation and switch to the known good image with its matched database, vector data and originals. Keep managed targets disconnected. Reconcile any external effects since backup and invalidate outstanding approvals before enabling traffic. Confirm prior chats, checkpoints, token totals, search citations and denial checks on an isolated restore. Re-enable read access first. Require fresh policies and fresh approvals for writes.

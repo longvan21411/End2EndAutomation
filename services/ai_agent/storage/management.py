@@ -3,7 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..agents import registry
-from . import agent_versions, chat, documents
+from . import agent_versions, chat, documents, git_sources
 
 
 class Change(BaseModel):
@@ -245,7 +245,21 @@ def activity(db, owner):
     return result
 
 
-def describe(db, owner, entries, subject, admin, repo):
+def effective_skills(agent, repo, allowed):
+    """Grants usable in a new session. Resource checks still apply at execution."""
+    effective = {}
+    for role, names in agent.skills.items():
+        skills = set(names)
+        if role in ("api", "tool"):
+            skills &= allowed | {"chat", "rename_session"}
+        if role == "research" and not repo:
+            skills.discard("repository")
+        if skills:
+            effective[role] = sorted(skills)
+    return effective
+
+
+def describe(db, owner, entries, subject, admin, repo, allowed):
     selectable = available(entries, subject)
     visible = {key: entry[0] for key, entry in entries.items() if admin or key in selectable}
     catalog = chat_catalog(db, owner, repo, visible)
@@ -276,6 +290,10 @@ def describe(db, owner, entries, subject, admin, repo):
             session_count=sessions.get(key, 0),
             enabled=enabled,
             selectable=key in selectable,
+            git_topics=git_sources.topics(agent)
+            if key in selectable and agent.can("git", "git_review")
+            else [],
+            effective_skills=effective_skills(agent, repo, allowed) if key in selectable else {},
             source={
                 "environment": "AI_USER_AGENTS",
                 "builtin": "services/ai_agent/agents/registry.py",

@@ -566,3 +566,77 @@ dialog.agent-picker.agent-preview {
         flex-wrap: wrap;
     }
 }
+.system-detail .agent-bar {
+    margin-top: 18px;
+}
+.system-detail .agent-bar label {
+    flex-wrap: wrap;
+    max-width: 100%;
+}
+.system-detail input {
+    min-width: 0;
+}
+.skill-record,
+.permission-row {
+    margin-top: 12px;
+    padding: 14px;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+}
+.permission-row {
+    width: 100%;
+    justify-content: space-between;
+    text-align: left;
+    flex-wrap: wrap;
+}
+.permission-row[aria-pressed="true"] {
+    background: var(--tint);
+    color: var(--accent);
+}
+.git-inventory label {
+    display: block;
+    margin: 12px 0;
+}
+.git-inventory input:not([type="checkbox"]),
+.git-inventory select {
+    display: block;
+    max-width: 100%;
+    margin-block: 6px;
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 9px;
+    background: var(--bg);
+    color: var(--text);
+}
+.git-inventory .outline {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.git-connections {
+    overflow-wrap: anywhere;
+}
+.git-connections fieldset {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+}
+.git-connections fieldset > label {
+    display: grid;
+    gap: 4px;
+}
+.git-connections input,
+.git-connections select {
+    min-width: 0;
+}
+.git-result {
+    overflow-wrap: anywhere;
+}
+.git-result li {
+    margin: 8px 0;
+}
+.git-result details {
+    margin: 12px 0;
+}

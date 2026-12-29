@@ -1,5 +1,9 @@
 # BMF Agent web workspace
 
+The [React/Node.js dashboard requirements](react-node-agent/REQUIREMENTS.md#agent-management-ui) describe planned extensions to System Agent details.
+
+Use [System Agent details](AGENT_GROUPS.md#inspect-a-system-agent) for skill grants, effective permissions and history. The [Git Agent register](git-agent/IMPLEMENTATION_STATUS.md) tracks additional capabilities.
+
 Open [the workspace](http://127.0.0.1:5000/ai/) after starting Flask or the Compose API. The original JSON home route remains at /. The [React client](../../web/src/main.tsx) uses same-origin requests to the [AI API](API_DESIGN.md). Flask serves the production Vite build. Only the static shell is public.
 
 See the [workspace requirements and acceptance checks](phases/10-frontend.md) for expected behavior and test coverage.
@@ -118,3 +122,146 @@ The report covers retained account data. Deleting a chat or document removes its
 ### Agent monitoring
 
 The [agent roadmap](AGENT_ROADMAP.md) defines the monitoring checks. Look for the User Agent ID in activity, request traces, token workflow details, System logs and Data Explorer prompt flow. Documents lists explicit project assignments visible to the current user. System status refreshes the size of the system registry and the number of enabled assistants available to this account.
+
+## Connect an approved repository
+
+Set `AI_GIT_TARGETS` on the Flask server to a JSON array. The default empty array denies all connections. Example entry for a trusted administrator-provisioned checkout mounted read-only inside the API container with Git installed and readable by its runtime user
+
+```json
+[{"project":"cfw","provider":"local","locator":"cfw-main","root":"/repos/cfw","subjects":["operator","reader"],"refs":["main"],"paths":["src","docs"]}]
+```
+
+For GitHub Enterprise or GitLab use `github` or `gitlab`, replace the alias with the exact HTTPS repository URL without .git, omit root and add `"credential":"TEAM"`. Supply a read-only bearer token using a server-side secret exposed as `AI_GIT_TOKEN_TEAM`. Never enter the token in the browser. Use a dedicated deployment override for mounts and secrets. Restart the service after changing the allowlist.
+
+Open Agent Management → System Agents → Git → View details → Repositories. Select an enabled User Agent with Git grants. As an authorized administrator enter a display name, exact target, permitted accounts including yourself, refs and paths from the allowlist. A path grants that file or subtree. Use `*` only for an approved whole repository. Test connection checks the default branch without granting access. Save validates again and records the current profile skills. Edit policy to narrow permissions or refresh the skill snapshot. Review recent revisions in Policy history. Remove the target from deployment to revoke all access. Pull requests require an explicit grant. Git writes default off. See [managed local actions](#managed-local-actions).
+
+### Read from project Chat
+
+Enable the individual Git skills on an editable User Agent first. Save or update the connection to capture those grants and enable the relevant content categories. The built-in General Assistant retains its review-only policy. In a new project conversation send one explicit request per turn. Examples
+
+```text
+/git repository_info
+/git repository_tree repo="Team project" ref=main path=src limit=10
+/git file_read path=docs/guide.md start=2 limit=20
+/git remote_list
+/git status
+```
+
+Choose **View Git result** to recheck permissions and display the data as plain text. Chat stores a request reference and revision. Opening it again requires the same authorized head. If it moved, send a fresh command. Status shows the current worktree and index for a local checkout at the selected head. Remote adapters show the provider host only and do not support working tree status. Local remotes show names only. A request without a unique match needs a repository name or ID. Reads accept regular UTF-8 files up to 256 KiB, 100 lines and 12,000 characters per result. Only deploy trusted checkouts with trusted Git metadata. Path and common secret filters are additional safeguards. Keep secrets outside permitted paths.
+
+### Inspect history
+
+Enable **history** in the repository policy and the individual skills on the profile. Grant branches by short name and tags by full name such as `refs/tags/v1` in both the server allowlist and policy. Start a new chat after editing profile grants.
+
+```text
+/git branch_list
+/git tag_list
+/git commit_history ref=main path=docs/guide.md
+/git commit_detail ref=main
+/git blame ref=main path=docs/guide.md start=2 limit=10
+/git release_analysis base=refs/tags/v1 ref=main
+```
+
+The release range excludes commits reachable from the base. Add `commit=<40-character SHA>` for local detail on an ancestor. Local file history follows renames for whole-repository access. History with restricted paths or content categories requires a permitted file path and suppresses summaries and authors. Remote providers return live ref data and commit pages, with metadata-only detail for the resolved head under whole-repository access. Blame and release ranges require an approved local checkout. Shallow local results carry an incomplete-history warning.
+
+### Index a Git snapshot
+
+1. Install the updated Python requirements and apply migrations through 021 before starting Flask. Container deployments need a rebuilt image. Configure the [approved target](#connect-an-approved-repository), MiniLM cache, PostgreSQL and ChromaDB.
+2. In **Agent Management → System Agents → Git Agent → View details**, choose an editable project profile. As an assigned administrator grant `git_repository_index`. Save the profile, then save its repository policy with **source** or **configuration** enabled and the narrowest appropriate paths. Saving a policy invalidates existing snapshots for that repository.
+3. Open **Indexing**, choose a repository and allowed ref, then click **Index snapshot**. Keep the request open. The panel polls progress during the run. Inspect the commit SHA, completion time, file and symbol totals, verified chunks, measured MiniLM tokens, exclusions and parser versions. A dash indicates no measured token total. **Knowledge** shows the same status without the start control.
+4. Run again after a commit. An intact snapshot with matching versions and SHA is reused without embedding. A failure leaves the last successful generation available under its original SHA. Retry after correcting the displayed problem. If a worker exited during indexing, another run reconciles its abandoned job.
+
+The parser supports Python, TypeScript, TSX and C#. Symbols and imports are syntactic observations. Malformed or complex trees and JSON, YAML, TOML, INI, XML, CONFIG and properties files use bounded text chunks. Generated and vendor patterns, binary content, sensitive names and common secret assignments are filtered. Filters cannot detect all secrets. Limit access to safe paths. Each file is limited to 256 KiB. Narrow the policy for snapshots exceeding 10,000 entries, 8 MiB of eligible input, 2,000 chunks or the 120-second processing budget. For incremental refresh see [Synchronize Git sources](#synchronize-git-sources).
+
+### Search indexed Git code
+
+Choose the User Agent that owns the [indexed snapshot](#index-a-git-snapshot). An assigned administrator must enable each desired search skill and save the repository policy with those grants. Saving the policy retires prior snapshots, so index the ref **after** saving. Search readers need the relevant search grant and account assignment. Only the administrator running the index needs the indexing grant.
+
+In a new Chat conversation, send one command per message. Replace the example repository, branch, identifiers and paths with your own values. Use quotes for spaces.
+
+```text
+/git code_search repo="Team project" ref=main query="reimburse a customer"
+/git code_search query=billing.py limit=2
+/git symbol_search query=Ledger.refund path=src/billing.py
+/git architecture_analysis query=Ledger
+```
+
+Omit `repo` when there is one assigned repository. The default ref is the saved branch. An optional `path` restricts matches to one file. **View Git result** rechecks access and displays up to five plain-text citations with repository, ref, full commit SHA, path and inclusive line range. Long source lines can span several excerpts. Architecture results show observed declarations and imports from source. Resolve runtime dependencies independently. These commands use MiniLM for similarity and do not send repository text to BMF.
+
+A degraded result uses lexical matches when vectors cannot be verified. No supporting code means the search found no evidence within the requested scope. If a ref moved, index its new head and send the command again. Reopening an old result never silently changes its source.
+
+### Compare Git refs
+
+Enable the desired skills on the project User Agent, then save the [repository policy](#connect-an-approved-repository) with both refs, **history** and at least one of **source**, **documentation** or **configuration**. Saving a policy retires prior code indexes. Comparison reads committed blobs directly and needs no index. In a new project chat, replace the example refs with permitted names and send one command at a time.
+
+```text
+/git branch_compare base=main ref=topic
+/git diff_analysis base=main ref=topic path=src/billing.py
+/git conflict_analysis base=main ref=topic
+```
+
+Add `repo="Team project"` or the repository ID when several connections are available. **View Git result** rechecks the policy and both SHAs. Rerun the command after either ref moves. Changes describe the **base endpoint → ref endpoint** direction, including differences introduced on the base branch. Expand **Patch** to inspect removed and added lines. The minus and plus ranges give the starting line and count in the old and new files. A zero count marks an insertion or deletion boundary.
+
+- Branch summaries and patches support local, GitHub Enterprise and GitLab connections. Counts cover permitted regular files. Only exact content moves are paired as renames. Edited moves may appear as deletion and addition. Symlinks and submodules are excluded.
+- Inspection defaults to 30 changed files, capped at 40. Use `path=` for an exact old or new filename. Line totals, binary counts and definitions cover inspected files only. Binary, sensitive and oversized contents are withheld. Patches show up to 20 complete hunks per file and 12,000 characters across the result. The UI flags omissions. The parser reports up to 12 affected definitions per side for supported source languages.
+- Conflict checks require a local checkout. They compare each eligible file with its common ancestor in isolation. **Confirmed text conflict** means Git found conflicting edits in that file. **Uncertain** can indicate unavailable ancestry, a rename, a structural change or omitted content. Even clean text merges can have integration problems. Review the risk and suggested resolution before taking any action. No command applies a patch or runs a repository merge.
+
+### Review a pull or merge request
+
+Grant the desired PR skills and save the GitHub Enterprise or GitLab repository with history, pull requests, the relevant file categories and both branch names. Run `/git pr_list ref=main limit=10` for a live target page. Filtering happens after provider pagination, so a page may be empty. For one request use `/git pr_review number=42 base=main ref=topic`. Substitute `pr_detail`, `pr_summary` or `pr_risk_analysis` with the same arguments. Open **View Git result** for current checks, discussion previews and prioritized findings.
+
+Only same-repository requests with matching live head SHA are supported. Cross-repository grants cannot be inferred from the target. Discussion requires whole-repository access and all file categories. The endpoint comparison may include branch divergence. Private review rules cover added Python literal zero divisors and debugger calls, with filename-based test suggestions. Check the reported coverage and run the appropriate tests independently. Nothing is posted.
+
+### Trace dependencies and release impact
+
+Grant the matching skill and save the repository policy. Index the head with source enabled. Include configuration for npm manifests. Try `/git dependency_analysis path=src/shared.py ref=main` to inspect outgoing references and consumers, or `/git impact_analysis base=main ref=topic` with history enabled to start from changed files. Open the result to inspect changed definitions, file and line chains, candidate tests and unresolved locations.
+
+Estimates cover repository-root and relative Python imports, TypeScript relative imports, unique local npm package names and local `file:` project references. Tests are inferred from consumer paths. Package aliases, dynamic loading, external packages, C# resolution, removed files and unindexed code can leave gaps. An empty list does not establish that a change is safe.
+
+### Synchronize Git sources
+
+1. Apply [migration 022](DATA_MODEL.md#git-source-synchronization). Grant both `git_repository_index` and `git_repository_sync` to the User Agent and save its repository policy with source or configuration access. Saving replaces the policy, retires existing snapshots and clears schedules for that repository.
+2. As an assigned agent administrator open **Agent Management → System Agents → Git → View details → Indexing**. Select the User Agent, repository and ref. **Sync now** builds an initial snapshot or checks the published one. **Refresh status** compares the live head to the published SHA and shows last attempt, last success, progress and failures. A missing or unreachable ref shows unavailable. **Cancel sync** takes effect at the next checkpoint before publication.
+3. Scheduling is off by default. To opt in, include the administrator's account in `AI_SCHEDULED_SUBJECTS` and restart the API with that configuration. Select the interval and **Enable automatic sync**. The first run is due immediately. **Disable automatic sync** stops future runs. Cancel an active run separately.
+4. Use a deployment timer such as cron to invoke `python -m services.ai_agent.run_git_sync` every minute in the API runtime. For Compose, run `docker compose --profile ai exec -T api python -m services.ai_agent.run_git_sync` from the project root. Each invocation processes at most ten due refs. The button saves a schedule in PostgreSQL. It does not install a timer. Check the last attempt and next due time to confirm the worker is running.
+
+The worker rechecks the individual account, scheduling permission, admin role, agent, provider and repository policy. It drops unauthorized schedules. Scheduled failures retry after 5, 10, 20, 40, 80 and 160 minutes, then every 240 minutes until success. A failed sync retains the previous complete snapshot. Chat must still resolve the live, permitted revision. To recover, correct the reported issue and click **Sync now**.
+
+### Approve Git lessons
+
+In Git Agent → Knowledge, record the source review first. Expand **Git lessons**, select a chunk (numbered from one), confirm and propose. This endorses the selected source wording. There is no chat import. The audience is the intersection of the selected assistant and the document readers. Personal uploads stay personal. A reviewer must have both agent administration and approver permission plus source access. Choose a reason and approve or reject. Check failed rules in Review history. Only one version per assistant, audience and topic can be published. A replacement requires the current version. Withdraw a published lesson or roll back to its eligible predecessor. A new document revision requires a new review.
+
+In Chat, enable document retrieval and ask “What are our approved Git lessons on branching?” to restrict the Git lookup to passing lessons. The underlying source remains subject to its ordinary document permissions for all other queries. This workflow changes retrieval and does not train model weights.
+
+### Test Git reads and evaluate components
+
+In **Git Agent → Playground** choose a User Agent with an approved repository, choose a ref and read permission, and pin the live revision. Open the saved configuration test and enter a read command such as `/git file_read path=README.md`. The form appends the repository ID, ref and SHA. View the response, trace, usage and reauthorized evidence. For an existing editable User Agent draft, use the User Agent editor's Playground with the complete command including `repo=<uuid> ref=<name> revision=<sha>`. Both saved and draft grants must allow the read. Stale pins require a new test. There is no follow-up, schedule or publication operation.
+
+**Evaluation → Run evaluation** runs 250 deterministic component cases against the installed code. Review individual inputs, expected facts, citation checks, durations, failure IDs and the comparison with your first run of the suite. Counts measure component behavior on fixed examples. They do not measure model answers, live provider quality, end-to-end release readiness or approval enforcement. No inference is charged by this suite. The Playground uses the ordinary usage ledger.
+
+### Monitor Git operations
+
+Choose a User Agent under Git Agent → Overview. The current inventory shows connections, published files and chunks, latest successful synchronization and accuracy of the latest complete component run for your configuration. Performance covers your workflows started in the last 30 days. One completed, failed or rejected Chat workflow counts once. Success requires completion, a successful final Git attempt and no partial review. Mean elapsed time spans workflow creation through its last update. Attempts include retries. Playground runs and standalone index tokens are separate. No data means the measurement is unavailable.
+
+- **Agent activity** shows the Git skill, attempt, outcome and bounded provider counters. Expand Input & output for the underlying event.
+- **Agent Traceability** links the request ID to first or later turns, saved messages, graph steps, provider calls and the source index job when used.
+- **System logs** filters Information, Debug, Error and Unknown. Download selected entries to correlate timestamps and IDs without exporting the raw prompt or repository contents.
+- **Agent tokens → Git details** shows BMF and MiniLM usage. Select **Embedding usage → Executions** for standalone indexing and source search calls. Local zero-token steps are separate from measured calls.
+- **System status** checks assigned providers at the default branch and shows the latest sync result and schedule when authorized. The main service summary covers platform checks separately.
+- **Documents** shows source indexing results and measured tokens for permitted repositories.
+- **Data Explorer** shows index job metadata and up to 20 canonical chunk locations for the latest ready generation per repository with matching Chroma revision keys. It withholds source text, raw embeddings and stale vector locations. Use Refresh Git after permission or ref changes.
+
+## Managed local actions
+
+Keep normal connections read-only. For a dedicated, administrator-controlled local repository, apply migrations through 026 and install Git on the API host. Use a clean, non-bare Git store with plain init configuration, exclusive service ownership, no linked worktrees, no symlinked metadata, no other writers and no concurrent checkout changes. Never mount a developer checkout or share a writable store across projects. The service needs write access to Git metadata. The example only allows creating a review branch.
+
+```json
+[{"project":"cfw","provider":"local","locator":"review","root":"/managed/cfw","subjects":["operator"],"refs":["main","agent/review"],"paths":["*"],"writers":["operator"],"writable_refs":["agent/review"],"protected":["main"],"writes":["git_branch_create"]}]
+```
+
+1. Configure the target in AI_GIT_TARGETS and the individual writer in AI_AGENT_APPROVERS. Restart Flask. The same authorized human proposes and decides. This is single-person approval.
+2. Configure the project User Agent with the required [write skills](git-agent/REQUIREMENTS.md). In Git Agent → Repositories, grant each operation explicitly, enable history and necessary content categories, allow both refs and the entire repository, then save. Only use this mode for users authorized for the whole repository. Local PRs require pull requests enabled.
+3. Open **Managed Git actions**, choose the operation, target and applicable source or message. Select **Preview operation**. Inspect the head, payload, risks and any patch as untrusted text. Reject or approve once within five minutes. Dismissing leaves the proposal to expire. Only verified means the expected outcome was observed.
+4. Use **Refresh my actions** for recent results and local project reviews. Use the review UUID for comments. A stale proposal requires a new preview. For an uncertain or interrupted action use **Verify without retry**. Stop writes and investigate unresolved outcomes.
+
+Only explicitly allowed, non-default, non-checked-out `agent/` branches can change. Stage replaces your private snapshot with the selected source tree. Commit uses that snapshot. Merge fast-forwards one commit. Revert adds the inverse of the latest single-parent commit. PRs and comments stay in the local PostgreSQL review store. Push publishes one fast-forward commit to an existing branch on a dedicated local mirror. Configure its absolute `mirror` path, display alias `mirror_name` and `mirror_refs` list on the deployment target. Apply the same ownership and configuration requirements to the mirror. No remote writes, force push, reset, branch deletion or automatic follow-up. Chat, Playground and schedules have no write dispatcher.

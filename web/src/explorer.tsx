@@ -1,3 +1,4 @@
+import { GitMonitor } from "./git-monitor";
 import { useState, useEffect } from "react";
 import {
     Database,
@@ -154,6 +155,11 @@ export function Explorer({
                 <p>Connecting to storage…</p>
             ) : (
                 <>
+                    <GitMonitor
+                        view="explorer"
+                        api={api}
+                        refresh={refresh + tick}
+                    />
                     <div className="ex-overview">
                         {[
                             ["Sessions", "ai_sessions"],

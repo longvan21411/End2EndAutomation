@@ -25,6 +25,7 @@ type Row = {
     workflow_id: string | null;
     session_id: string | null;
     document_id: string | null;
+    git_job_id?: string | null;
     revision: number | null;
     prompt?: string;
     workflow_status?: string;
@@ -90,6 +91,8 @@ const defaults = {
 };
 const storageKey = "bmf.tokens";
 function restore(initialId: string): typeof defaults {
+    if (initialId.startsWith("role:"))
+        return { ...defaults, detail: initialId.slice(5) };
     try {
         const saved = JSON.parse(sessionStorage.getItem(storageKey) || "{}");
         const state = { ...defaults, ...saved };
@@ -210,6 +213,9 @@ function Records({
                                     : num(r.total_tokens) + " tokens"}
                             </b>
                         </div>
+                        {r.git_job_id && (
+                            <small>Standalone Git index · {r.git_job_id}</small>
+                        )}
                         {inspect && r.workflow_id && (
                             <button
                                 className="tk-prompt"

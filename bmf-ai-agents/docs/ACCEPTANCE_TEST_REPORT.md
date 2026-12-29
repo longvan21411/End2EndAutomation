@@ -1,5 +1,7 @@
 # AI acceptance test report
 
+See the [Git Agent release checks](git-agent/RELEASE.md) for the separate managed provider verification.
+
 **2026-12-25 · Phase 11 · Local verification**
 
 **Production release blocked.** The functional acceptance checks passed. Three runtime images exceed the G2 vulnerability threshold. No shared deployment, development credentials or persistent development volumes were changed.

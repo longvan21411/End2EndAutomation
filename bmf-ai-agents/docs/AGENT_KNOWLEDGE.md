@@ -1,5 +1,9 @@
 # Agent knowledge and continuous learning
 
+See the [React/Node.js knowledge requirements](react-node-agent/REQUIREMENTS.md#knowledge-and-evidence) for planned version-aware sources and reviewed lessons.
+
+For repository-specific indexing, evidence and learning, see the separate [Git Agent Expert plan](git-agent/IMPLEMENTATION_PLAN.md).
+
 Use **CFW Agent** as the first project assistant. The same process applies to FLeaT and other managed User Agents. The [pilot](#cfw-pilot-with-current-features) uses existing features. The [roadmap](#knowledge-roadmap) describes proposed changes.
 
 ## CFW pilot with current features
@@ -9,7 +13,7 @@ The default CFW profile has no assigned documents. Use retrieval-augmented gener
 1. **Choose authoritative material.** Ask a CFW maintainer for a current overview, architecture diagram with explanatory text, development guide, API contract and troubleshooting guide. Start with a small set that answers real team questions. Record the owner, version or commit, date and intended readers for each source. Remove secrets and check that the content may be sent to the configured model.
 2. **Check access.** As an [agent administrator](AGENT_GROUPS.md#manage-assistants-in-the-browser), open **Agent Management → User Agents → CFW Agent → View details → Configure**. Restrict the profile to the intended accounts. If the profile is deployment-managed, use the [deployment configuration](AGENT_GROUPS.md#configure-user-agents).
 3. **Assign evidence.** In **Project documents**, upload a PDF, Markdown or text file up to 20 MiB, or select an accessible indexed document. Open **Preview** and check the extracted text, chunk count and MiniLM usage. A successful index with unreadable excerpts needs a better source file. Uploads remain in personal Documents even if you cancel the draft.
-4. **Set the scope.** Keep Planner, Reviewer and Response. Enable Research with `knowledge` for personal files or `repository` for approved repository documents. Leave Tool → `chat` off for evidence-only answers. Enable [specialists](AGENT_GROUPS.md#read-only-domain-assistance) only for relevant tasks. Git and CI/CD analyze supplied material and indexed evidence. They have no live Git or pipeline connection.
+4. **Set the scope.** Keep Planner, Reviewer and Response. Enable Research with `knowledge` for personal files or `repository` for approved repository documents. Leave Tool → `chat` off for evidence-only answers. Enable [specialists](AGENT_GROUPS.md#read-only-domain-assistance) only for relevant tasks. Git and CI/CD review supplied material and indexed evidence. Live Git reads need [a separate connection](WEB.md#connect-an-approved-repository). [Managed local actions](WEB.md#managed-local-actions) require explicit approval. CI/CD has no live pipeline connection.
 5. **Test before publishing.** Add the instructions below and run the [baseline checks](#baseline-checks) in **Playground → Test draft**. The administrator must also be an allowed reader. Each run is an isolated, metered turn. Inspect retrieved excerpts, the answer, citations and the recorded workflow.
 6. **Publish and verify.** Review the access list and select **Save agent**. Start a new CFW chat. Repeat a known question as an intended reader and check the cited source. Record the configuration version and source revisions. Use **Activity & traces** to diagnose chat failures and **Agent activity** to inspect Playground runs.
 

@@ -1,3 +1,4 @@
+import { GitMonitor } from "./git-monitor";
 import { useSystemRoles } from "./registry";
 import { LogExport, workflowLog } from "./log-export";
 import { AgentIO } from "./agent-io";
@@ -214,6 +215,7 @@ export function Documents({
                 </button>
             </div>
             <p>PDF, Markdown or plain text · Up to 20 MiB per file</p>
+            <GitMonitor view="documents" api={api} refresh={items.length} />
             {result && (
                 <IndexSummary result={result} close={() => showResult()} />
             )}

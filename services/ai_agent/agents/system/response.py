@@ -48,6 +48,11 @@ def finalize(state, db, owner, repo, allowed, draft, agent=None):
         return respond(state, db, owner, repo, allowed, agent)
     elif state.get("action_id"):
         return decision.local("Session renamed." if state["approved"] else "Action rejected.")
+    elif outcome == "stale" and draft.get("retrieval", {}).get("source") == "git":
+        return {
+            **decision.local("Git evidence changed or access expired. Repeat the search."),
+            "retrieval": {"source": "git", "searches": []},
+        }
     elif outcome == "stale" or (
         draft.get("citations")
         and retrieve.visible(db, owner, repo, draft["citations"], agent) != draft["citations"]

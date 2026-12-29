@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { FlaskConical, Play } from "lucide-react";
+import { GitResult } from "./git-result";
 import { Trace } from "./agent-monitor";
 import {
     locationOf,
@@ -10,6 +11,8 @@ import {
 } from "./api";
 
 type Result = Workflow & {
+    git_references?: unknown[];
+    git_answer?: string;
     evidence: Match[];
     elapsed_ms: number;
     configuration_version: string;
@@ -25,6 +28,7 @@ export function Playground({
     issue,
     blocked,
     onBusy,
+    gitTarget,
 }: {
     api: Api;
     id: string;
@@ -32,13 +36,28 @@ export function Playground({
     creating?: boolean;
     issue?: string;
     blocked?: boolean;
+    gitTarget?: { repo: string; ref: string; revision: string };
     onBusy?: (running: boolean) => void;
 }) {
     const [prompt, setPrompt] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [last, setLast] = useState<{ run: Result; configuration: string }>();
-    const configuration = JSON.stringify({ agent_id: id, draft, creating });
+    const configuration = JSON.stringify({
+        agent_id: id,
+        draft,
+        creating,
+        gitTarget,
+    });
+    const message = gitTarget
+        ? prompt.trim() +
+          " repo=" +
+          gitTarget.repo +
+          " ref=" +
+          gitTarget.ref +
+          " revision=" +
+          gitTarget.revision
+        : prompt.trim();
     async function test() {
         if (busy || blocked || issue || !prompt.trim()) return;
         setBusy(true);
@@ -46,6 +65,8 @@ export function Playground({
         setError("");
         setLast(undefined);
         try {
+            if (gitTarget && !message.startsWith("/git "))
+                throw Error("Enter a read-only /git command.");
             const result = await api.request<Result>(
                 "/agents/playground",
                 "POST",
@@ -53,7 +74,7 @@ export function Playground({
                     agent_id: id,
                     draft,
                     creating,
-                    prompt: prompt.trim(),
+                    prompt: message,
                 },
                 crypto.randomUUID(),
             );
@@ -62,7 +83,7 @@ export function Playground({
                     ...result,
                     agent_id: id,
                     playground: true,
-                    prompt: prompt.trim(),
+                    prompt: message,
                 },
                 configuration,
             });
@@ -155,6 +176,10 @@ export function Playground({
                             ))}
                         </details>
                     )}
+                    {run.git_answer && <p>{run.git_answer}</p>}
+                    {run.git_references?.map((r, i) => (
+                        <GitResult key={i} api={api} reference={r} />
+                    ))}
                     <Trace api={api} run={run} />
                 </section>
             )}

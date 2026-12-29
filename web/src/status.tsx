@@ -1,3 +1,4 @@
+import { GitMonitor } from "./git-monitor";
 import { useEffect, useRef, useState } from "react";
 import {
     Activity,
@@ -254,6 +255,7 @@ export function StatusPanel({ api, refresh }: { api: Api; refresh: number }) {
                     </select>
                 </label>
             </div>
+            <GitMonitor view="status" api={api} refresh={snapshot?.at} />
             <div className="box monitor-summary" aria-live="polite">
                 <div className="split">
                     <strong>{overall}</strong>

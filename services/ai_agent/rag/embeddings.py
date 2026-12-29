@@ -10,7 +10,7 @@ import httpx2 as httpx
 from observability import ai
 
 from ..storage import meter
-from .ingest import Unavailable
+from .ingest import ModelUnavailable, Unavailable
 
 MODEL_NAME = "all-MiniLM-L6-v2"
 MODEL_URL = f"https://chroma-onnx-models.s3.amazonaws.com/{MODEL_NAME}/onnx.tar.gz"
@@ -95,7 +95,7 @@ def _embed(texts):
         vectors = (pooled / np.linalg.norm(pooled, axis=1, keepdims=True)).tolist()
         return vectors, int(masks.sum())
     except Exception as exc:
-        raise Unavailable from exc
+        raise ModelUnavailable from exc
 
 
 class Chroma:

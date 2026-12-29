@@ -4,23 +4,53 @@ import json
 import os
 import secrets
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 
 from werkzeug.serving import make_server
 
 from app import app
+from services.ai_agent.limits import RateLimit
+from tests.test_git_agent import fixture
 
 
 def main():
+    temp = TemporaryDirectory()
+    target = fixture(Path(temp.name), "browser")
+    (Path(temp.name) / "demo.py").write_text("def demo(): return 42\n")
+    target["refs"].append("baseline")
+    for args in (["branch", "baseline"], ["add", "demo.py"], ["commit", "-qm", "source"]):
+        subprocess.run(
+            ["git", "-c", "user.email=a@example.com", "-c", "user.name=A", *args],
+            cwd=temp.name,
+            check=True,
+        )
+    os.environ["AI_GIT_TARGETS"] = json.dumps(
+        [
+            target,
+            dict(
+                target,
+                project="fleat",
+                refs=[*target["refs"], "agent/browser"],
+                writers=["browser"],
+                writes=["git_branch_create"],
+                writable_refs=["agent/browser"],
+            ),
+        ]
+    )
     users = {name: secrets.token_hex(24) for name in ("browser", "reader")}
     app.config.update(
         AI_AGENT_USER_TOKENS=json.dumps(users),
         AI_AGENT_TOKEN="",
         AI_AGENT_TOOL_PERMISSIONS="",
         AI_AGENT_ADMINS="browser",
+        AI_SCHEDULED_SUBJECTS="browser",
         AI_AGENT_APPROVERS="browser",
         BMF_OPTIONS={},
     )
+    # The full suite drives many independent sessions through one test account.
+    app.extensions["ai_limit"] = RateLimit(600)
     with make_server("127.0.0.1", 0, app, threaded=True) as server:
         thread = Thread(target=server.serve_forever)
         thread.start()

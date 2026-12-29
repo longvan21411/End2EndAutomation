@@ -69,9 +69,13 @@ def outputs(step, result, draft):
         return {"plan": result["plan"], "tasks": tasks}
     if step in SPECIALISTS:
         return {
-            "skill": SPECIALISTS[step].SKILL,
+            "skill": draft["tools_used"][0]["name"]
+            if draft.get("tools_used")
+            else SPECIALISTS[step].SKILL,
             "source": draft["retrieval"]["source"],
-            "citations": len(result["evidence"]),
+            "citations": sum(s["matches"] for s in draft["retrieval"]["searches"])
+            if draft["retrieval"]["source"] == "git"
+            else len(result["evidence"]),
             "answer_characters": len(draft["answer"]),
         }
     if step in ("research", "retrieval"):

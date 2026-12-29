@@ -113,3 +113,41 @@ The server configuration controls new assignments and authorization. Snapshots r
 [Migration 017](../../services/ai_agent/storage/migrations/017_agent_revisions.sql) adds `ai_agent_revisions` with a primary key on agent ID and revision. Each managed save writes the active pointer and its history entry in the same transaction under the profile lock. A revision records the enabled flag, snapshot reference, operation, editor and time. A restore adds a new entry referencing the source revision of the same agent. Several revisions can share a snapshot, including changes to enabled state alone.
 
 Migration imports the current saved revision of each existing database profile with its recorded author and timestamp. Older session and Playground snapshots cannot establish a publication date or enabled state. They remain outside the revision history. An original built-in profile captured at its first edit has no attributed editor or publication time. Data Explorer exposes revision metadata only to its administrators.
+
+## Git source reviews
+
+[Migration 018](../../services/ai_agent/storage/migrations/018_git_source_reviews.sql) stores a single review per User Agent, document and revision in `ai_git_source_reviews`. The server records the reviewer principal and timestamp alongside the topic and source steward. The latest review remains visible after reindexing, marked stale when its revision differs from the active one. Deleting a document cascades its reviews. Assignments and current document permissions govern access. No additional embeddings or usage records are created by review.
+
+## Git repository policies
+
+[Migration 019](../../services/ai_agent/storage/migrations/019_git_repositories.sql) adds unique project/provider/locator connections, per-subject read grants and append-only policy snapshots. The project key is the User Agent ID. Each save replaces the assignments and increments the revision atomically. PostgreSQL stores credential aliases only. The deployment allowlist remains authoritative.
+
+[Migration 020](../../services/ai_agent/storage/migrations/020_git_history.sql) records observed branch and tag heads by repository and full ref, and sanitized commit metadata by repository and SHA. Unknown protection is null. History reads use live Git data. Repeated reads upsert observations. Policy edits clear both derived tables for that repository. Raw file contents, private URLs and author email addresses are excluded from these observations.
+
+## Git source snapshots
+
+[Migration 021](../../services/ai_agent/storage/migrations/021_git_index.sql) adds `ai_git_index_jobs` for project, repository, policy revision, ref, SHA, parser and embedding versions, actor, request, progress and lifecycle. A job UUID is the generation key. At most one ready and one running generation exist per repository/ref. The existing token ledger references the job through nullable `git_job_id`. Status totals aggregate measured MiniLM calls, including failed attempts when embedding completed before a vector failure.
+
+`ai_git_files` records eligible paths, content hashes, sizes, languages, imports and parser modes. `ai_git_symbols` stores qualified definitions and line ranges. `ai_git_chunks` stores canonical text, ordinal, line range and vector ID. The dedicated ChromaDB collection `bmf_git_source_code` holds vectors with the job UUID as `revision_key`. Only current authorized ready jobs can supply evidence. Policy replacement and successful publication retire superseded generations and delete their files, symbols and chunks transactionally. Vector cleanup runs on indexing and retries failed deletes on the next run for that repository.
+
+### Git source synchronization
+
+[Migration 022](../../services/ai_agent/storage/migrations/022_git_sync.sql) adds opt-in `ai_git_sync_schedules` per repository and ref with actor, project, revision, interval, consecutive failures and next due time. `ai_git_sync_jobs` records the trigger, actor, attempt, previous and target SHAs, lease deadline, cancellation, verified chunk cursor, timestamps, sanitized error and index job. A partial unique index permits one running sync per repository and ref. The linked index job retains measured usage. Copied vectors incur no new embedding calls. Schedules are removed on policy replacement. Old attempt records stay scoped to their original revision.
+
+### Approved Git lessons
+
+[Migration 023](../../services/ai_agent/storage/migrations/023_git_lessons.sql) links nominations to Git source reviews and canonical chunk ordinals. It stores a digest, author, audience, version, predecessor, decision and deterministic checks. Decision events retain actor, reason and time. Source deletion cascades. No private chat transcript, copied lesson text, new vector or duplicate token record is stored.
+
+### Git evaluations
+
+[Migration 024](../../services/ai_agent/storage/migrations/024_git_evaluation.sql) stores owner, project, configuration version, suite and first comparable baseline per run. Cases store frozen inputs, expectations, observations, checks and elapsed milliseconds. Successful lesson safety checks trigger a run before publication. The lesson references its evaluation. Playground metadata links the real workflow to the authorized repository policy, skill, configuration, ref and SHA. Workflow deletion removes that link.
+
+### Git monitoring
+
+The [monitor](../../services/ai_agent/git/monitor.py) reads the existing workflow events, token ledger, evaluations and current repository revisions. Git attempt output in `ai_workflow_events.agent_io` carries provider measurements. The overview counts terminal Chat workflows once, using the last Git outcome and review. Playground runs and standalone indexing usage remain separate. Data Explorer matches up to 20 authorized PostgreSQL chunk identifiers per repository to Chroma metadata using the index job UUID as the revision key. No separate monitoring table is required.
+
+## Managed Git approvals
+
+[Migration 025](../../services/ai_agent/storage/migrations/025_git_actions.sql) adds an empty repository writes array. Existing read grants do not authorize changes. ai_git_actions binds a principal, configuration, repository, payload, state, deadline and decision. A partial unique index serializes unresolved dispatches. ai_git_action_events retains decision outcomes without patches. ai_git_staging points to one immutable tree per repository, owner and branch. ai_git_requests and ai_git_comments reference their authorizing actions. Retain audit rows during rollback. No token or chat migration is required.
+
+[Migration 026](../../services/ai_agent/storage/migrations/026_git_approval_mode.sql) allows an explicit approval mode on a per-subject repository assignment. Upgrades retain read mode. Save the policy again to opt in eligible deployment writers. Every decision also rechecks live grants. Reverting application code requires disabling writes and draining outstanding decisions first.

@@ -1,0 +1,373 @@
+import { GitMonitor } from "./git-monitor";
+import { GitLabPanel } from "./git-lab";
+import { GitIndex } from "./git-index";
+import { GitRepositories } from "./git-repositories";
+import { useState, type ReactNode } from "react";
+import { Bot, Settings2 } from "lucide-react";
+import type { Directory } from "./agents";
+import type { Api } from "./api";
+import { GitKnowledge } from "./git-knowledge";
+import { AgentVersions } from "./agent-versions";
+
+type Profile = Directory["user"][number];
+type Props = {
+    directory: Directory;
+    role: Directory["system"][number];
+    api: Api;
+    busy: boolean;
+    selected: string;
+    select: (id: string) => void;
+    edit: (item: Profile) => void;
+    restored: (revision: number, source: number) => Promise<void>;
+    tokens: () => void;
+    logs: (id: string) => void;
+    children: ReactNode;
+};
+
+export function SystemDetail({
+    directory,
+    role,
+    api,
+    busy,
+    selected,
+    select,
+    edit,
+    restored,
+    tokens,
+    logs,
+    children,
+}: Props) {
+    const [tab, setTab] = useState("Overview");
+    const [query, setQuery] = useState("");
+    const profile =
+        directory.user.find((a) => a.id === selected) ?? directory.user[0];
+    const skills = directory.skills.filter((s) => s.role === role.id);
+    const granted = profile.skills[role.id] ?? [];
+    const effective = profile.effective_skills[role.id] ?? [];
+    const filtered = skills.filter((s) =>
+        s.name.includes(query.trim().toLowerCase()),
+    );
+    const editable = profile.profile && profile.revision !== undefined;
+    const tabs = [
+        "Overview",
+        "Skills",
+        "Permissions",
+        ...(role.id === "git"
+            ? [
+                  "Knowledge",
+                  "Indexing",
+                  "Repositories",
+                  "Playground",
+                  "Evaluation",
+              ]
+            : []),
+        "History",
+    ];
+    return (
+        <article className="agent-detail system-detail">
+            <div className="agent-heading">
+                <Bot />
+                <h2>{role.name} Agent</h2>
+                <span>System · v{role.version}</span>
+            </div>
+            <p>{role.description}</p>
+            <div className="agent-bar">
+                {tabs.map((t) => (
+                    <button
+                        key={t}
+                        aria-pressed={tab === t}
+                        onClick={() => setTab(t)}
+                    >
+                        {t}
+                    </button>
+                ))}
+            </div>
+            <div className="agent-bar">
+                <label>
+                    User Agent{" "}
+                    <select
+                        value={profile.id}
+                        disabled={busy}
+                        onChange={(e) => select(e.target.value)}
+                    >
+                        {directory.user.map((a) => (
+                            <option key={a.id} value={a.id}>
+                                {a.name}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+                {editable ? (
+                    <button disabled={busy} onClick={() => edit(profile)}>
+                        <Settings2 size={15} />
+                        Configure {profile.name}
+                    </button>
+                ) : (
+                    <small>
+                        {directory.can_manage
+                            ? "Deployment managed · Read only"
+                            : "Read only"}
+                    </small>
+                )}
+            </div>
+            <div className="agent-overview">
+                <div>
+                    <b>{skills.length}</b>Registered
+                </div>
+                <div>
+                    <b>{granted.length}</b>Granted
+                </div>
+                <div>
+                    <b>{effective.length}</b>Effective for you
+                </div>
+            </div>
+            {(tab === "Playground" || tab === "Evaluation") &&
+                (directory.can_manage && effective.length ? (
+                    <GitLabPanel
+                        key={profile.id + tab}
+                        id={profile.id}
+                        api={api}
+                        evaluation={tab === "Evaluation"}
+                    />
+                ) : (
+                    <p>
+                        Requires administration and an accessible Git profile.
+                    </p>
+                ))}
+            {tab === "Overview" && (
+                <>
+                    <h3>How it runs</h3>
+                    <p>
+                        LangGraph selects this role within a User Agent. Grants
+                        apply to new conversations.
+                    </p>
+                    <dl>
+                        <dt>Dependencies</dt>
+                        <dd>{role.dependencies.join(", ")}</dd>
+                        <dt>Source</dt>
+                        <dd>
+                            <code>{role.source}</code>
+                        </dd>
+                    </dl>
+                    {role.id === "git" && (
+                        <p>
+                            Git reviews supplied output and authorized
+                            documents. See Repositories for approved
+                            connections. Managed local writes require separate
+                            approval for each operation.
+                        </p>
+                    )}
+                    {role.id === "git" && effective.length > 0 && (
+                        <GitMonitor
+                            view="overview"
+                            api={api}
+                            key={profile.id}
+                            project={profile.id}
+                        />
+                    )}
+                    <h3>Your activity across User Agents</h3>
+                    {children}
+                    <div className="agent-actions">
+                        <button className="outline" onClick={tokens}>
+                            Token usage
+                        </button>
+                    </div>
+                </>
+            )}
+            {tab === "Skills" && (
+                <>
+                    <div className="agent-filters">
+                        <input
+                            type="search"
+                            aria-label="Search registered skills"
+                            placeholder="Search by skill ID"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                        />
+                    </div>
+                    {!filtered.length && <p>No matching skills.</p>}
+                    {filtered.map((s) => (
+                        <section className="skill-record" key={s.name}>
+                            <div className="agent-heading">
+                                <strong>
+                                    <code>{s.name}</code>
+                                </strong>
+                                <span>
+                                    {s.effect} ·{" "}
+                                    {s.requires_approval
+                                        ? "Approval required"
+                                        : "No approval required"}
+                                </span>
+                            </div>
+                            <p>{s.description}</p>
+                            <small>
+                                {granted.includes(s.name)
+                                    ? "Granted"
+                                    : "Not granted"}{" "}
+                                ·{" "}
+                                {effective.includes(s.name)
+                                    ? "Effective"
+                                    : "Unavailable"}{" "}
+                                for {profile.name}
+                            </small>
+                            {s.arguments && s.result && (
+                                <dl>
+                                    <dt>Inputs</dt>
+                                    <dd>
+                                        {Object.keys(
+                                            directory.skill_schemas[s.arguments]
+                                                .properties,
+                                        ).join(", ")}
+                                    </dd>
+                                    <dt>Outputs</dt>
+                                    <dd>
+                                        {Object.keys(
+                                            directory.skill_schemas[s.result]
+                                                .properties,
+                                        ).join(", ")}
+                                    </dd>
+                                    <dt>Limits per workflow</dt>
+                                    <dd>
+                                        {Math.min(
+                                            s.max_attempts!,
+                                            profile.max_attempts,
+                                        )}{" "}
+                                        attempts ·{" "}
+                                        {Math.min(
+                                            s.timeout_seconds!,
+                                            profile.model_timeout_seconds,
+                                        )}
+                                        s and up to {s.max_searches} searches
+                                        per attempt
+                                    </dd>
+                                </dl>
+                            )}
+                        </section>
+                    ))}
+                </>
+            )}
+            {tab === "Repositories" &&
+                (effective.length ? (
+                    <GitRepositories
+                        writes={skills
+                            .filter(
+                                (s) =>
+                                    s.requires_approval &&
+                                    effective.includes(s.name),
+                            )
+                            .map((s) => s.name)}
+                        key={profile.id}
+                        id={profile.id}
+                        api={api}
+                        admin={directory.can_manage}
+                    />
+                ) : (
+                    <p>No effective Git skills for this User Agent.</p>
+                ))}
+            {tab === "Permissions" && (
+                <>
+                    <h3>
+                        {profile.name} ·{" "}
+                        {profile.enabled
+                            ? profile.selectable
+                                ? "Available"
+                                : "Restricted"
+                            : "Disabled"}
+                    </h3>
+                    <p>
+                        Granted skills come from the saved profile. Effective
+                        skills also require account access and applicable tool
+                        permissions. Source permissions and approvals are
+                        checked when you run a task.
+                    </p>
+                    <dl>
+                        <dt>Granted</dt>
+                        <dd>{granted.join(", ") || "None"}</dd>
+                        <dt>Effective for you</dt>
+                        <dd>{effective.join(", ") || "None"}</dd>
+                        <dt>Accessible indexed sources</dt>
+                        <dd>
+                            {profile.id === "general"
+                                ? "Your account sources"
+                                : profile.available_sources?.join(", ") ||
+                                  "None"}
+                        </dd>
+                    </dl>
+                    {directory.user.map((a) => (
+                        <button
+                            key={a.id}
+                            className="permission-row"
+                            aria-pressed={a.id === profile.id}
+                            onClick={() => select(a.id)}
+                        >
+                            <strong>{a.name}</strong>
+                            <span>
+                                {a.skills[role.id]?.length ?? 0} granted ·{" "}
+                                {a.effective_skills[role.id]?.length ?? 0}{" "}
+                                effective
+                            </span>
+                        </button>
+                    ))}
+                </>
+            )}
+            {(tab === "Knowledge" || tab === "Indexing") &&
+                effective.includes("git_repository_index") && (
+                    <GitIndex
+                        key={"code-" + profile.id + profile.version}
+                        api={api}
+                        id={profile.id}
+                        admin={tab === "Indexing" && directory.can_manage}
+                    />
+                )}
+            {(tab === "Knowledge" || tab === "Indexing") && (
+                <GitKnowledge
+                    key={profile.id + profile.version}
+                    api={api}
+                    topics={profile.git_topics}
+                    id={profile.id}
+                    admin={directory.can_manage}
+                    indexing={tab === "Indexing"}
+                />
+            )}
+            {tab === "History" && (
+                <>
+                    <h3>Configuration history · {profile.name}</h3>
+                    {profile.profile && profile.revision !== undefined ? (
+                        <AgentVersions
+                            key={profile.id + ":" + profile.revision}
+                            api={api}
+                            current={{
+                                profile: profile.profile,
+                                enabled: profile.enabled,
+                            }}
+                            revision={profile.revision}
+                            restored={restored}
+                        />
+                    ) : (
+                        <p>
+                            History is available to administrators for editable
+                            profiles.
+                        </p>
+                    )}
+                    <h3>Your executions across User Agents</h3>
+                    {children}
+                    <h3>System logs</h3>
+                    {!role.activity?.history.length && (
+                        <p>No recorded executions.</p>
+                    )}
+                    {role.activity?.history.map((e, i) => (
+                        <button
+                            key={i}
+                            className="permission-row"
+                            onClick={() => logs(e.workflow_id)}
+                        >
+                            {e.title || "Untitled chat"} ·{" "}
+                            {new Date(e.created_at).toLocaleString()} ·{" "}
+                            {e.outcome}
+                        </button>
+                    ))}
+                </>
+            )}
+        </article>
+    );
+}

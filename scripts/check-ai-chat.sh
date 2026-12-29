@@ -15,4 +15,5 @@ address=$(compose port postgres 5432)
 export POSTGRES_PORT=${address##*:}
 "$python_bin" -m services.ai_agent.migrate
 "$python_bin" -m services.ai_agent.migrate
-RUN_CHAT_POSTGRES=1 "$python_bin" -m unittest tests.test_ai_chat tests.test_ai_workflows tests.test_ai_mcp tests.test_ai_domains
+RUN_GIT_UPGRADE=1 "$python_bin" -m unittest tests.test_git_upgrade
+RUN_CHAT_POSTGRES=1 "$python_bin" -m unittest tests.test_ai_chat tests.test_ai_workflows tests.test_ai_mcp tests.test_ai_domains tests.test_git_agent tests.test_git_managed

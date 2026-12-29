@@ -1,5 +1,7 @@
 # BMF AI Agent master prompt
 
+For React/Express or React/Node.js specialist phases, use the [React Node Agent prompts](react-node-agent/MASTER_PROMPT.md).
+
 From the repository root, use “Implement AI Phase 00”, “Continue AI implementation”, “Review AI Phase 05” or “Show AI progress”. [Browse the phase guides](IMPLEMENTATION_PLAN.md).
 
 ## Phase 00 — Architecture and planning

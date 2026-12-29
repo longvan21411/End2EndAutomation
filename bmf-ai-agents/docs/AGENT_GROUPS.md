@@ -1,8 +1,35 @@
 # Agent groups
 
+The [React/Node.js Expert register](react-node-agent/IMPLEMENTATION_STATUS.md) separates the current React/Express review skill from planned capabilities under `react_express`.
+
+The [Git Agent register](git-agent/IMPLEMENTATION_STATUS.md) distinguishes verified capabilities from planned work. See [repository setup](WEB.md#connect-an-approved-repository) for live reads.
+
 Open **Agent Management** to inspect the two groups. The **System Agents** tab shows registered internal roles, source files, dependencies, skills and versions. **User Agents** lists selectable profiles and their assigned system roles. Administrators also see disabled or restricted profiles. Registration describes the loaded code. Check System status for dependency health.
 
 The cards summarize your retained workflow history across versions. A System Agent counts node executions, including retries. A User Agent counts workflows. Known tokens sum recorded BMF and MiniLM usage. A dash indicates missing measurements. Expand **Execution history** for the ten latest records. Select a record to inspect the workflow in Agent activity. Summed step times can exceed elapsed time when nodes run concurrently.
+
+## Inspect a System Agent
+
+Open **Agent Management → System Agents → Git Agent → View details**. Choose a User Agent to inspect its permissions. **Registered** counts skills defined in source control, **Granted** counts the selected profile's assignments and **Effective for you** applies account access and tool permissions for a new session. Resource checks and required approvals still apply. Existing sessions keep their version checks.
+
+- **Overview** shows the implementation, dependencies and your activity across User Agents. **Token usage** opens the selected role in Agent tokens.
+- **Skills** searches registered IDs and shows the effect, approval requirements and available contract details.
+- **Permissions** compares visible profiles. Administrators can choose **Configure** on an editable profile, enable Git, review the workflow preview and save. Open a new conversation with that User Agent. Git remains internal.
+- **Repositories** lists configured connections and separate [managed actions](WEB.md#managed-local-actions). Existing profiles and repository policies are read-only by default.
+- **History** links your executions to Agent activity and System logs. Administrators can compare and restore versions of the selected managed profile. A restore applies to its entire configuration.
+
+### Git knowledge and indexing
+
+For committed code and configuration, use the separate [source snapshot workflow](WEB.md#index-a-git-snapshot) with the explicit `git_repository_index` grant. Document review has its own permissions.
+
+Choose **Git Agent → View details** and a User Agent with `git_review`. The profile must be selectable by your account. The system lists authorized candidates even before anyone reviews them. The coverage count includes only reviewed active revisions.
+
+1. For general references, choose **General Assistant → Indexing** and upload a PDF, Markdown or text file. For project policies use **Configure → Project documents** to upload or assign a document. Enable its Research source and Git, review account access and save. Personal files remain private to the uploader.
+2. Open **Knowledge** to inspect the first page or line locator, extracted previews, access scope, active revision and review coverage. An administrator can expand **Review revision**, choose the topic, enter the responsible team or source owner and confirm permission to use the document. Review only after verifying the original. The review applies to this profile and revision. Classification does not grant access or change which assigned sources Chat searches.
+3. Open **Indexing** for actual status, active chunks, MiniLM tokens and failed attempts. Reindex your own documents here. A replacement affects every profile using the same document ID. A successful revision needs a new review. A failed attempt keeps the earlier active revision and its review. Repository files use the [operator indexing process](RAG.md#index-approved-repository-files).
+4. Start a new project chat and ask a Git question about a policy you can verify. Check the cited revision and location. Repeat with an account lacking the document. An evidence-only profile should report insufficient evidence. See [the CFW pilot](AGENT_KNOWLEDGE.md#cfw-pilot-with-current-features).
+
+No general reference corpus or private project policies are installed by this feature. Only upload materials approved for indexing and model use.
 
 ## Find and inspect a User Agent
 
@@ -64,7 +91,7 @@ Expand **Preview** to inspect stored excerpts, indexing status, chunk count and 
 
 ## Assign System Agents and skills
 
-Open **Configure → System Agents and skills**. Planner, Reviewer and Response are required. Enabling a single-skill role such as Git selects its skill. For a role with multiple skills, choose each permission explicitly. Selecting an individual skill also enables its role. Clearing the last skill disables that role. Disabling a role clears all of its skills. Review the draft before saving.
+Open **Configure → System Agents and skills**. Planner, Reviewer and Response are required. Enabling Git initially selects only `git_review`. See [repository access](WEB.md#connect-an-approved-repository) for separately assigned read skills. For a role with multiple skills, choose each permission explicitly. Selecting an individual skill also enables its role. Clearing the last skill disables that role. Disabling a role clears all of its skills. Review the draft before saving.
 
 Keep Research with a source or Tool with chat enabled. Match each assigned document to its research scope. General Assistant keeps exclusive access to account memory and lessons. Registered permissions still depend on account access and human approval where required.
 

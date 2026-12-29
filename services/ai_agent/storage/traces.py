@@ -73,7 +73,7 @@ def recent(db, owner):
     return db.execute(
         """SELECT t.request_id,t.method,t.path,t.status_code,t.duration_ms,t.created_at,
                   t.session_id,t.workflow_id,s.agent_id,s.playground,
-                  s.created_at AS session_created,
+                  s.created_at AS session_created,w.sequence AS prompt_sequence,
                   w.status,w.step,w.attempts,left(u.content,240) AS prompt,
                   u.created_at AS prompt_saved,a.created_at AS reply_saved
            FROM ai_request_traces t

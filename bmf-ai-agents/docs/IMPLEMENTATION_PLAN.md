@@ -1,5 +1,9 @@
 # AI implementation plan
 
+For **React Node Agent Phase NN**, use the separate [React/Node.js Expert plan](react-node-agent/IMPLEMENTATION_PLAN.md) and [register](react-node-agent/IMPLEMENTATION_STATUS.md).
+
+The separate [Git Agent Expert roadmap](git-agent/IMPLEMENTATION_PLAN.md) uses **Git Agent Phase NN** for its 17 phases.
+
 The [13-phase agent architecture roadmap](AGENT_ROADMAP.md) tracks the agent extensions to this plan. Its phases are independent of the AI phase numbers below.
 
 The proposed [Agent Knowledge roadmap](AGENT_KNOWLEDGE.md#knowledge-roadmap) covers project knowledge, approved learning and evaluation. Use **Agent Knowledge Phase NN** for that work.

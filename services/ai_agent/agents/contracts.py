@@ -1,10 +1,11 @@
 """Validated node boundaries. Only the state patch is written to LangGraph."""
 
-from typing import Literal, NotRequired
+from typing import Annotated, Literal, NotRequired
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import TypedDict
 
+from ..schemas import Usage
 from .domains import SPECIALISTS
 from .system.api import PROBES
 
@@ -47,7 +48,7 @@ class State(TypedDict, total=False):
     lookup_call: Call
     checked: list[Call]
     verified: list[Candidate]
-    searches_left: int
+    searches_left: Annotated[int, Field(ge=0, le=3)]
     tools_left: int
     evidence: list[dict]
     results: list[str]
@@ -151,3 +152,101 @@ class AgentOutput(BaseModel):
                 ):
                     raise ValueError("Missing lookup arguments")
         return self
+
+
+class SkillContract(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+
+class SkillInvocation(SkillContract):
+    """Server-derived execution identity. Never accepted from the chat request."""
+
+    owner_id: str = Field(min_length=1)
+    session_id: str = Field(min_length=1)
+    workflow_id: str = Field(min_length=1)
+    request_id: str = Field(min_length=1)
+    assistant_id: str = Field(min_length=1)
+    configuration_version: str = Field(min_length=1)
+    role: str
+    skill: str
+    attempt: int = Field(ge=1, le=3)
+    timeout_seconds: float = Field(gt=0, le=120)
+    searches_left: int = Field(ge=0, le=3)
+
+
+class ReviewArguments(SkillContract):
+    message: str = Field(min_length=1, max_length=8000, pattern=r"^[^\x00]+$")
+    source: Literal["auto", "knowledge", "repository"]
+    use_documents: bool | None
+    top_k: int = Field(ge=1, le=20)
+
+
+class Retrieval(SkillContract):
+    source: Literal["chat", "documents", "knowledge", "repository"]
+    searches: list[dict] = Field(max_length=3)
+
+
+class ReviewDraft(SkillContract):
+    answer: str = Field(min_length=1)
+    model: str | None
+    usage: Usage | None
+    tools_used: list[dict] = Field(default_factory=list, max_length=0)
+    citations: list[dict] = Field(default_factory=list)
+    retrieval: Retrieval
+
+
+class SkillResult(SkillContract):
+    """A node outcome references the existing workflow meter, never a second ledger."""
+
+    invocation: SkillInvocation
+    elapsed_ms: int = Field(ge=0)
+    status: Literal["success", "denied", "failed", "timed_out"]
+    data: ReviewDraft | None = None
+    error_code: str | None = None
+    provider_error: tuple[dict, int] | None = None
+    retryable: bool = False
+    warnings: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def consistent(self):
+        success = self.status == "success"
+        if success != (self.data is not None) or success == bool(self.error_code):
+            raise ValueError("Inconsistent skill outcome")
+        if self.provider_error is not None and self.status not in ("failed", "timed_out"):
+            raise ValueError("Unexpected provider error")
+        if self.data and len(self.data.retrieval.searches) > self.invocation.searches_left:
+            raise ValueError("Exceeded retrieval budget")
+        if self.retryable and self.status not in ("failed", "timed_out"):
+            raise ValueError("Non-retryable outcome")
+        return self
+
+
+class ReadBatch(SkillContract):
+    """Merge up to three independent read slots in plan order, never completion order."""
+
+    results: tuple[SkillResult, ...] = Field(min_length=1, max_length=3)
+
+    @classmethod
+    def aggregate(cls, planned: int, completed: dict[int, SkillResult]):
+        if not 1 <= planned <= 3 or set(completed) != set(range(planned)):
+            raise ValueError("Missing or unexpected read slot")
+        return cls(results=tuple(completed[i] for i in range(planned)))
+
+    @model_validator(mode="after")
+    def same_scope(self):
+        scopes = {
+            r.invocation.model_dump_json(
+                exclude={"skill", "role", "timeout_seconds", "searches_left"}
+            )
+            for r in self.results
+        }
+        if len(scopes) != 1:
+            raise ValueError("Cannot combine different workflow scopes")
+        return self
+
+    @property
+    def status(self):
+        successes = sum(r.status == "success" for r in self.results)
+        if successes == len(self.results):
+            return "success"
+        return "partial" if successes else "failed"

@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .domains import SPECIALISTS
-from .skills import SKILLS, SYSTEM, manifest
+from .skills import SKILLS, SYSTEM, catalog_skills, manifest, skill_schemas
 
 GENERAL_ONLY = {"chat_memory", "lessons_learned"}
 CORE = {"planner": ["route"], "reviewer": ["verify"], "response": ["compose"]}
@@ -85,7 +85,33 @@ GENERAL = Assistant(
     id="general",
     name="General Assistant",
     instructions="Help with general questions using authorized tools and sources.",
-    skills={key: sorted(module.SKILLS) for key, module in SYSTEM.items()},
+    # Registration is not authorization. Preserve the exact historical grant order.
+    skills={
+        **CORE,
+        "research": ["chat_memory", "knowledge", "lessons_learned", "repository"],
+        "api": ["health", "liveness", "readiness"],
+        "tool": [
+            "calculate",
+            "calculator",
+            "chat",
+            "current_datetime",
+            "get_item",
+            "get_product",
+            "health",
+            "list_items",
+            "liveness",
+            "readiness",
+            "rename_session",
+            "selected_metrics",
+        ],
+        "excel": ["formula_review"],
+        "git": ["git_review"],
+        "cicd": ["pipeline_review"],
+        "dotnet": ["dotnet_review"],
+        "react_express": ["web_review"],
+        "csharp": ["csharp_review"],
+        "cpp": ["cpp_review"],
+    },
 )
 
 
@@ -144,7 +170,8 @@ def catalog(agents):
             }
             for key, module in SYSTEM.items()
         ],
-        "skills": manifest(GENERAL.skills),
+        "skills": catalog_skills(),
+        "skill_schemas": skill_schemas(),
         "user": [
             {
                 "id": a.id,

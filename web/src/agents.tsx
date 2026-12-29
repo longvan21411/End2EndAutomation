@@ -1,9 +1,11 @@
+import { DocumentInfo } from "./document-info";
 import { useState, useEffect } from "react";
 import { Bot, ChevronRight, Plus, Settings2 } from "lucide-react";
 import type { Api, DocumentRow } from "./api";
 import { AgentVersions } from "./agent-versions";
 import { Playground } from "./playground";
 import { AgentMonitor } from "./agent-monitor";
+import { SystemDetail } from "./system-detail";
 import "./agents.css";
 
 type Skills = Record<string, string[]>;
@@ -55,6 +57,8 @@ type Managed = UserAgent &
         session_count: number;
         enabled: boolean;
         selectable: boolean;
+        effective_skills: Skills;
+        git_topics: string[];
         profile?: Profile;
         revision?: number;
     };
@@ -69,7 +73,19 @@ export type Directory = {
     user: Managed[];
     can_manage: boolean;
     subject: string | null;
-    skills: { role: string; name: string; requires_approval: boolean }[];
+    skills: {
+        role: string;
+        name: string;
+        requires_approval: boolean;
+        description: string;
+        effect: string;
+        arguments?: string;
+        result?: string;
+        max_attempts?: number;
+        timeout_seconds?: number;
+        max_searches?: number;
+    }[];
+    skill_schemas: Record<string, { properties: Record<string, unknown> }>;
 };
 const title = (s: string) =>
     s === "api" ? "API" : s[0].toUpperCase() + s.slice(1);
@@ -209,47 +225,6 @@ export function AgentSummary({
     );
 }
 
-function DocumentInfo({ doc, api }: { doc: DocumentRow; api: Api }) {
-    const [preview, setPreview] = useState(doc.preview);
-    const [error, setError] = useState("");
-    const [loading, setLoading] = useState(false);
-    async function load() {
-        if (preview || loading) return;
-        setLoading(true);
-        setError("");
-        try {
-            const detail = await api.request<DocumentRow>(
-                "/documents/" + doc.document_id,
-            );
-            setPreview(detail.preview ?? []);
-        } catch (e) {
-            setError(message(e));
-        } finally {
-            setLoading(false);
-        }
-    }
-    return (
-        <details
-            className="source-preview"
-            onToggle={(e) => {
-                if (e.currentTarget.open) void load();
-            }}
-        >
-            <summary>
-                Preview · {doc.status} · {doc.chunk_count} chunks ·{" "}
-                {doc.embedding_tokens?.toLocaleString() ?? "Unknown"} embedding
-                tokens
-            </summary>
-            {loading && <p role="status">Loading preview…</p>}
-            {error && <p role="alert">{error}</p>}
-            {preview?.length === 0 && <p>No preview available.</p>}
-            {preview?.map((chunk) => (
-                <blockquote key={chunk.ordinal}>{chunk.excerpt}</blockquote>
-            ))}
-        </details>
-    );
-}
-
 export function Sources({ agent, api }: { agent: UserAgent; api: Api }) {
     const [docs, setDocs] = useState<DocumentRow[]>();
     const [error, setError] = useState("");
@@ -295,6 +270,7 @@ export function Agents({
     api,
     refresh,
     tokens,
+    logs,
     open,
 }: {
     initialId: string;
@@ -303,6 +279,7 @@ export function Agents({
     api: Api;
     refresh: () => Promise<void>;
     tokens: (id: string) => void;
+    logs: (id: string) => void;
     open: (id: string) => void;
 }) {
     const [detailId, setDetailId] = useState(initialId);
@@ -321,6 +298,9 @@ export function Agents({
         setStatus("");
     }
     const [system, setSystem] = useState(false);
+    const [selectedProfile, selectProfile] = useState("general");
+    const [roleId, setRole] = useState("");
+    const role = directory.system.find((a) => a.id === roleId);
     const [edit, setEdit] = useState<{ item?: Managed; docs: DocumentRow[] }>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -399,6 +379,39 @@ export function Agents({
                 api={api}
                 saved={saved}
             />
+        );
+    if (role)
+        return (
+            <section className="page agent-directory">
+                <button
+                    className="outline"
+                    disabled={busy}
+                    onClick={() => {
+                        setRole("");
+                        setNotice("");
+                        setError("");
+                    }}
+                >
+                    ← System Agents
+                </button>
+                {error && <p role="alert">{error}</p>}
+                {notice && <p role="status">{notice}</p>}
+                {busy && <p role="status">Loading document sources…</p>}
+                <SystemDetail
+                    role={role}
+                    directory={directory}
+                    api={api}
+                    busy={busy}
+                    selected={selectedProfile}
+                    select={selectProfile}
+                    edit={begin}
+                    restored={restored}
+                    tokens={() => tokens("role:" + role.id)}
+                    logs={logs}
+                >
+                    <Stats item={role} open={open} system />
+                </SystemDetail>
+            </section>
         );
     if (detail)
         return (
@@ -598,7 +611,7 @@ export function Agents({
                                   <span>Registered</span>
                               </div>
                               <p>{a.description}</p>
-                              <strong>Assigned skills</strong>
+                              <strong>Registered skills</strong>
                               <div className="skill-list">
                                   {a.skills.map((s) => (
                                       <code key={s}>{s}</code>
@@ -613,6 +626,14 @@ export function Agents({
                                   </dd>
                               </dl>
                               <Stats item={a} open={open} system />
+                              <div className="agent-actions">
+                                  <button
+                                      className="outline"
+                                      onClick={() => setRole(a.id)}
+                                  >
+                                      View details
+                                  </button>
+                              </div>
                           </article>
                       ))
                     : users.map((a) => (
@@ -707,9 +728,11 @@ function Editor({
         if (skills[role.id]) delete skills[role.id];
         else
             skills[role.id] =
-                role.project_skills.length === 1
-                    ? [...role.project_skills]
-                    : [];
+                role.id === "git"
+                    ? ["git_review"]
+                    : role.project_skills.length === 1
+                      ? [...role.project_skills]
+                      : [];
         update({ skills });
     }
     function skill(role: string, name: string) {
