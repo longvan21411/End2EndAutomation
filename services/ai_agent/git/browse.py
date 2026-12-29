@@ -59,6 +59,19 @@ class Unsupported(Exception):
     pass
 
 
+def file_text(adapter, p, commit, path):
+    """Shared content boundary for line previews and static snapshot analyzers."""
+    if not permits(p, path):
+        raise Unavailable
+    raw = adapter.file(commit, path)
+    if len(raw) > 262144 or b"\0" in raw:
+        raise Unavailable
+    text = raw.decode("utf-8")
+    if SECRET.search(text) or any(ord(c) < 32 and c not in "\t\n\r" for c in text):
+        raise Unavailable
+    return text
+
+
 def browse(db, adapter, p, q, commit):
     if q.skill == "git_repository_info":
         return {
@@ -81,14 +94,9 @@ def browse(db, adapter, p, q, commit):
             ],
             q,
         )
-    if q.skill != "git_file_read" or not permits(p, q.path):
+    if q.skill != "git_file_read":
         raise Unavailable
-    raw = adapter.file(commit, q.path)
-    if len(raw) > 262144 or b"\0" in raw:
-        raise Unavailable
-    text = raw.decode("utf-8")
-    if SECRET.search(text) or any(ord(c) < 32 and c not in "\t\n\r" for c in text):
-        raise Unavailable
+    text = file_text(adapter, p, commit, q.path)
     lines = text.splitlines(keepends=True)
     if q.start > max(1, len(lines)):
         raise Unavailable

@@ -25,3 +25,7 @@ Use the separate [Git Agent Expert prompts](bmf-ai-agents/docs/git-agent/MASTER_
 ## React Node Agent requests
 
 Route “React Node Agent”, “React/Node.js Agent” and “React/Express Agent” phase requests to the [Expert prompts](bmf-ai-agents/docs/react-node-agent/MASTER_PROMPT.md) and [register](bmf-ai-agents/docs/react-node-agent/IMPLEMENTATION_STATUS.md). Use “Implement React Node Agent Phase NN” or an inclusive range. “Continue React Node Agent implementation” resumes one incomplete phase. Verify each phase before advancing. Questions, progress, review and verification leave tracked files unchanged. Keep this numbering separate from AI, Agent Knowledge and Git Agent phases.
+
+## UI/UX Agent requests
+
+Route “UI/UX Agent”, “UI UX Agent” and “UI/UX Expert Agent” to the [UI/UX prompts](bmf-ai-agents/docs/ui-ux-agent/MASTER_PROMPT.md) and [register](bmf-ai-agents/docs/ui-ux-agent/IMPLEMENTATION_STATUS.md). Use “Implement UI/UX Agent Phase NN” or an inclusive range. Verify and record each phase before advancing. Stop at the first unresolved gate. “Continue UI/UX Agent implementation” resumes one incomplete phase. Questions, progress, review and verification leave tracked files unchanged. Use separate numbering from AI, Agent Knowledge, Git and React Node phases.

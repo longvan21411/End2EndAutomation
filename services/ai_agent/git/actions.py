@@ -112,6 +112,10 @@ def event(db, aid, outcome):
 
 def propose(db, agent, subject, owner, q):
     state, patch, _, _ = prepare(db, agent, subject, owner, q)
+    return register(db, agent, owner, q, state, patch)
+
+
+def register(db, agent, owner, q, state, patch):
     state["expires"] = db.execute("SELECT (now()+interval '5 minutes')::text deadline").fetchone()[
         "deadline"
     ]

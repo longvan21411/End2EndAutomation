@@ -244,7 +244,8 @@ def build(db, options, project, owner, request_id, ref, authorize, *, lease=None
                 if authorize()[0] != p:
                     raise Unavailable
                 if lease:
-                    lease.checkpoint(key, len(expected), True)
+                    with db.transaction():
+                        lease.checkpoint(key, len(expected), True)
                 return {"job_id": key, "reused": True}
         job = db.execute(
             """INSERT INTO ai_git_index_jobs

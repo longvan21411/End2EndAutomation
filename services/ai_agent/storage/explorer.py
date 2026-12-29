@@ -55,6 +55,8 @@ FIELDS = {
     "status_code duration_ms error_code owner_id",
     "ai_documents": "document_id source scope status revision chunk_count "
     "embedding_tokens updated_at owner_id",
+    "ai_official_sources": "document_id revision publisher version url section "
+    "retrieved_at retired_at section_sha256 file_sha256",
     "ai_chunks": "vector_id document_id ordinal revision excerpt locator version",
     "ai_memory_entries": "vector_id message_id kind approved_at embedding_version ready owner_id",
     "ai_migrations": "version applied_at",
@@ -86,7 +88,7 @@ def relation(name, owner, repo, admin):
             AND s.configuration_version=t.version AND s.owner_id=%s)""",
             (owner,),
         )
-    if name == "ai_chunks":
+    if name in ("ai_chunks", "ai_official_sources"):
         return (
             """EXISTS (SELECT FROM ai_documents d WHERE d.document_id=t.document_id
             AND (d.owner_id=%s OR (d.scope='repository' AND %s)))""",

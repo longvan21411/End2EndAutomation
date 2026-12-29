@@ -1,3 +1,4 @@
+import { WebMonitor } from "./web-monitor";
 import { useEffect, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import { errorText, type Api, type Workflow } from "./api";
@@ -113,6 +114,14 @@ export function SystemLogs({
 
     return (
         <section className={embedded ? "system-logs" : "page system-logs"}>
+            {!embedded && (
+                <WebMonitor
+                    view="logs"
+                    api={api}
+                    workflow={id}
+                    levels={enabled}
+                />
+            )}
             <div className="split">
                 <h2>System logs</h2>
                 <button className="outline" onClick={() => setLive(!live)}>

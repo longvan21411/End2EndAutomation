@@ -59,7 +59,7 @@ def timeline(db, workflow):
     for event in store.history(db, owner, wid, None, 100):
         output = (event.get("agent_io") or {}).get("output", {})
         detail = ""
-        if event["role"] == "git" or output.get("provider_calls"):
+        if event["role"] in ("git", "react_express") or output.get("provider_calls"):
             detail = f" · {output.get('skill', 'verification')}"
             detail += f" · attempt {output.get('attempt', '—')}"
             detail += f" · {output.get('result', event['outcome'])}"

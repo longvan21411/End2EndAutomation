@@ -8,7 +8,7 @@ from hashlib import sha256
 from pathlib import PurePosixPath
 from time import monotonic
 
-from . import parser
+from . import javascript, parser
 from .comparison import compare
 from .policy import permits
 from .providers import Unavailable
@@ -39,10 +39,26 @@ def sources(db, p, job):
 
 
 def imports(path, body):
-    ext = PurePosixPath(path).suffix
-    if ext not in (".py", ".ts", ".tsx"):
+    ext = PurePosixPath(path).suffix.lower()
+    if ext in parser.WEB:
+        result = javascript.inspect(path, body.encode(), monotonic() + 1, details=False)
+        if "error" in result:
+            yield 1, "unresolved " + result["error"], []
+            return
+        for edge in result["links"]:
+            name = edge["specifier"]
+            if name and not name.startswith("."):
+                yield edge["line_start"], "package", [name]
+            else:
+                yield (
+                    edge["line_start"],
+                    edge["kind"],
+                    javascript.candidates(posixpath.dirname(path), name) if name else [],
+                )
         return
-    root = parser.Parser(parser.Language(parser.GRAMMARS[ext][1]())).parse(body.encode()).root_node
+    if ext != ".py":
+        return
+    root = parser.syntax_tree(body.encode(), parser.GRAMMARS[ext][1])
     if root.has_error:
         yield 1, "unresolved syntax", []
         return
@@ -63,33 +79,16 @@ def imports(path, body):
             ):
                 yield line, "dynamic", []
         elif node.type in parser.IMPORTS:
-            if ext == ".py":
-                module = node.child_by_field_name("module_name")
-                names = [module] if module else node.children_by_field_name("name")
-                for name in names:
-                    target = (name.child_by_field_name("name") or name).text.decode()
-                    dots = len(target) - len(target.lstrip("."))
-                    base = posixpath.dirname(path) if dots else ""
-                    stem = posixpath.normpath(
-                        posixpath.join(
-                            base, "../" * max(0, dots - 1), target[dots:].replace(".", "/")
-                        )
-                    )
-                    yield line, "import", [stem + ".py", stem + "/__init__.py"]
-            else:
-                source = node.child_by_field_name("source")
-                if not source:
-                    continue
-                name = source.text.decode()[1:-1]
-                if not name.startswith("."):
-                    yield line, "package", [name]
-                    continue
-                stem = posixpath.normpath(posixpath.join(posixpath.dirname(path), name))
-                yield (
-                    line,
-                    "import",
-                    [stem + x for x in ("", ".ts", ".tsx", "/index.ts", "/index.tsx")],
+            module = node.child_by_field_name("module_name")
+            names = [module] if module else node.children_by_field_name("name")
+            for name in names:
+                target = (name.child_by_field_name("name") or name).text.decode()
+                dots = len(target) - len(target.lstrip("."))
+                base = posixpath.dirname(path) if dots else ""
+                stem = posixpath.normpath(
+                    posixpath.join(base, "../" * max(0, dots - 1), target[dots:].replace(".", "/"))
                 )
+                yield line, "import", [stem + ".py", stem + "/__init__.py"]
     yield 1, "complexity limit", []
 
 

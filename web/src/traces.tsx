@@ -1,3 +1,4 @@
+import { WebMonitor } from "./web-monitor";
 import { LogExport } from "./log-export";
 import { AgentIO } from "./agent-io";
 import { useEffect, useState } from "react";
@@ -365,6 +366,7 @@ export function TracePanel({
     );
     return (
         <section className="page traces">
+            <WebMonitor view="trace" api={api} workflow={focus?.workflow_id} />
             <div className="split">
                 <h2>Flask requests</h2>
                 <button className="outline" onClick={() => setLive(!live)}>

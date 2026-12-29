@@ -101,11 +101,14 @@ def configure(db, project, p, owner, q):
 
 
 class Lease:
-    def __init__(self, db, key):
+    def __init__(self, db, key, refresh):
+        self.refresh = refresh
         self.db = db
         self.key = key
 
     def checkpoint(self, job, cursor, complete=False):
+        if complete and self.refresh:
+            self.refresh()
         row = self.db.execute(
             """UPDATE ai_git_sync_jobs SET job_id=%s,cursor_chunks=%s,
         lease_until=now()+interval '3 minutes',state=CASE WHEN %s THEN 'completed'
@@ -118,7 +121,9 @@ class Lease:
             raise Unavailable
 
 
-def run(db, options, project, rid, ref, owner, request_id, authorize, scheduled=False):
+def run(
+    db, options, project, rid, ref, owner, request_id, authorize, scheduled=False, refresh=None
+):
     lock = f"{rid}:{ref}"
     if not db.execute(
         "SELECT pg_try_advisory_lock(hashtextextended(%s,8)) held", (lock,)
@@ -161,7 +166,14 @@ def run(db, options, project, rid, ref, owner, request_id, authorize, scheduled=
                 return current, provider
 
             result = indexing.build(
-                db, options, project, owner, request_id, ref, checked, lease=Lease(db, key)
+                db,
+                options,
+                project,
+                owner,
+                request_id,
+                ref,
+                checked,
+                lease=Lease(db, key, (lambda: refresh(target)) if refresh else None),
             )
             ok = True
             return {**result, "sync_id": key}

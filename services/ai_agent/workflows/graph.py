@@ -1,5 +1,6 @@
 """A durable graph per chat turn. Checkpoints carry references, never clients or credentials."""
 
+from functools import partial
 from time import monotonic
 from uuid import uuid4
 
@@ -57,6 +58,8 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                 }
                 if role == "git":
                     calls.update(skill="git_review", result="ok")
+                if role == "react_express":
+                    calls.update(skill="web_review", result="ok")
                 start = monotonic()
                 try:
                     if role not in agent.skills:
@@ -74,7 +77,7 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                         raise ContractFailure from None
                 except Exception as exc:
                     snapshot["output"] = {"error": type(exc).__name__}
-                    if role == "git" or calls["provider_calls"]:
+                    if role in ("git", "react_express") or calls["provider_calls"]:
                         calls["result"] = (
                             "timeout"
                             if isinstance(exc, TimeoutError)
@@ -104,7 +107,7 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                 ):
                     outcome = "partial"
                 snapshot["output"] = agent_io.capture(agent_io.outputs, name, result, row["draft"])
-                if role == "git" or calls["provider_calls"]:
+                if role in ("git", "react_express") or calls["provider_calls"]:
                     if calls.get("timed_out"):
                         calls["result"] = "timeout"
                     elif calls["provider_errors"] and calls.get("result") == "denied":
@@ -172,7 +175,9 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                     agent,
                     payload,
                     history,
-                    lookup,
+                    partial(lookup, official_question=payload.message)
+                    if task.role == "react_express"
+                    else lookup,
                     invoke,
                     workflow_id=wid,
                     request_id=row["request_id"],

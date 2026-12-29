@@ -1,3 +1,4 @@
+import { clearWebLink, webLink } from "./web-expert";
 import { DocumentInfo } from "./document-info";
 import { useState, useEffect } from "react";
 import { Bot, ChevronRight, Plus, Settings2 } from "lucide-react";
@@ -69,6 +70,11 @@ export type Directory = {
             version: number;
             required_skills: string[];
             project_skills: string[];
+            unavailable_skills?: {
+                name: string;
+                dispatch: string;
+                dependencies: string[];
+            }[];
         })[];
     user: Managed[];
     can_manage: boolean;
@@ -79,6 +85,8 @@ export type Directory = {
         requires_approval: boolean;
         description: string;
         effect: string;
+        dispatch?: string;
+        schema_version?: number;
         arguments?: string;
         result?: string;
         max_attempts?: number;
@@ -297,9 +305,13 @@ export function Agents({
         setQuery("");
         setStatus("");
     }
-    const [system, setSystem] = useState(false);
-    const [selectedProfile, selectProfile] = useState("general");
-    const [roleId, setRole] = useState("");
+    const [system, setSystem] = useState(webLink().has("react-node"));
+    const [selectedProfile, selectProfile] = useState(
+        webLink().get("project") || "general",
+    );
+    const [roleId, setRole] = useState(
+        webLink().has("react-node") ? "react_express" : "",
+    );
     const role = directory.system.find((a) => a.id === roleId);
     const [edit, setEdit] = useState<{ item?: Managed; docs: DocumentRow[] }>();
     const [busy, setBusy] = useState(false);
@@ -387,6 +399,7 @@ export function Agents({
                     className="outline"
                     disabled={busy}
                     onClick={() => {
+                        clearWebLink();
                         setRole("");
                         setNotice("");
                         setError("");

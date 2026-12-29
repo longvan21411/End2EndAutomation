@@ -275,6 +275,10 @@ def execute():
 
 
 def run(db, owner, agent, key):
+    return run_suite(db, owner, agent, key, suite=VERSION, execute_cases=execute, summarize=metrics)
+
+
+def run_suite(db, owner, agent, key, *, suite, execute_cases, summarize):
     with db.transaction():
         db.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s,12))", (str(owner) + agent.id,)
@@ -284,9 +288,9 @@ def run(db, owner, agent, key):
         (owner_id,project,configuration,suite,request_key,baseline)
         VALUES (%s,%s,%s,%s,%s,(SELECT run_id FROM ai_git_evaluation_runs WHERE owner_id=%s
         AND project=%s AND suite=%s ORDER BY created_at LIMIT 1)) RETURNING run_id""",
-            (owner, agent.id, agent.configuration_version, VERSION, key, owner, agent.id, VERSION),
+            (owner, agent.id, agent.configuration_version, suite, key, owner, agent.id, suite),
         ).fetchone()["run_id"]
-        rows = execute()
+        rows = execute_cases()
         with db.cursor() as cur:
             cur.executemany(
                 "INSERT INTO ai_git_evaluations VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -304,14 +308,14 @@ def run(db, owner, agent, key):
                     for r in rows
                 ],
             )
-        return rid, metrics(rows)
+        return rid, summarize(rows)
 
 
-def report(db, owner, agent):
+def report(db, owner, agent, *, suite=VERSION, summarize=metrics):
     runs = db.execute(
         """SELECT run_id,configuration,suite,created_at,baseline FROM ai_git_evaluation_runs
-        WHERE owner_id=%s AND project=%s ORDER BY created_at DESC LIMIT 10""",
-        (owner, agent.id),
+        WHERE owner_id=%s AND project=%s AND suite=%s ORDER BY created_at DESC LIMIT 10""",
+        (owner, agent.id, suite),
     ).fetchall()
 
     def rows(rid):
@@ -321,12 +325,12 @@ def report(db, owner, agent):
 
     for i, r in enumerate(runs):
         cases = rows(r["run_id"])
-        r.update(metrics(cases))
+        r.update(summarize(cases))
         if i == 0:
             r["cases"] = cases
-            baseline = metrics(rows(r["baseline"])) if r["baseline"] else None
+            baseline = summarize(rows(r["baseline"])) if r["baseline"] else None
             r["baseline_metrics"] = baseline
             r["regressions"] = (
                 sorted(set(r["failures"]) - set(baseline["failures"])) if baseline else []
             )
-    return {"items": runs, "suite": VERSION}
+    return {"items": runs, "suite": suite}

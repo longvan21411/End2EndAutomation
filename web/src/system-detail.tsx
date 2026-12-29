@@ -1,8 +1,9 @@
+import { WebExpert, webLink, webTabs } from "./web-expert";
 import { GitMonitor } from "./git-monitor";
 import { GitLabPanel } from "./git-lab";
 import { GitIndex } from "./git-index";
 import { GitRepositories } from "./git-repositories";
-import { useState, type ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { Bot, Settings2 } from "lucide-react";
 import type { Directory } from "./agents";
 import type { Api } from "./api";
@@ -37,14 +38,35 @@ export function SystemDetail({
     logs,
     children,
 }: Props) {
-    const [tab, setTab] = useState("Overview");
+    const web = role.id === "react_express";
+    const linked = webLink().get("react-node") ?? "";
+    const [tab, setTab] = useState(
+        web && [...webTabs, "Skills", "Permissions"].includes(linked)
+            ? linked
+            : "Overview",
+    );
     const [query, setQuery] = useState("");
     const profile =
         directory.user.find((a) => a.id === selected) ?? directory.user[0];
+    useEffect(() => {
+        if (web)
+            history.replaceState(
+                null,
+                "",
+                "#" +
+                    new URLSearchParams({
+                        "react-node": tab,
+                        project: profile.id,
+                    }),
+            );
+    }, [web, tab, profile.id]);
     const skills = directory.skills.filter((s) => s.role === role.id);
     const granted = profile.skills[role.id] ?? [];
     const effective = profile.effective_skills[role.id] ?? [];
     const filtered = skills.filter((s) =>
+        s.name.includes(query.trim().toLowerCase()),
+    );
+    const unavailable = (role.unavailable_skills ?? []).filter((s) =>
         s.name.includes(query.trim().toLowerCase()),
     );
     const editable = profile.profile && profile.revision !== undefined;
@@ -61,7 +83,7 @@ export function SystemDetail({
                   "Evaluation",
               ]
             : []),
-        "History",
+        ...(web ? webTabs : ["History"]),
     ];
     return (
         <article className="agent-detail system-detail">
@@ -86,6 +108,7 @@ export function SystemDetail({
                 <label>
                     User Agent{" "}
                     <select
+                        aria-label="User Agent"
                         value={profile.id}
                         disabled={busy}
                         onChange={(e) => select(e.target.value)}
@@ -121,6 +144,40 @@ export function SystemDetail({
                     <b>{effective.length}</b>Effective for you
                 </div>
             </div>
+            {web &&
+                webTabs.includes(tab) &&
+                tab !== "Settings" &&
+                tab !== "Evaluations" && (
+                    <WebExpert
+                        key={[
+                            directory.subject,
+                            profile.id,
+                            profile.version,
+                            tab,
+                        ].join(":")}
+                        {...{ api, profile, directory, tab, tokens, logs }}
+                    />
+                )}
+            {web &&
+                tab === "Evaluations" &&
+                (directory.can_manage && effective.includes("web_review") ? (
+                    <GitLabPanel
+                        key={profile.id + tab}
+                        id={profile.id}
+                        api={api}
+                        evaluation
+                        web
+                    />
+                ) : (
+                    <p>Requires administration and web_review access.</p>
+                ))}
+            {web && tab === "Overview" && (
+                <p>
+                    Review uses BMF. Project analysis and isolated jobs require
+                    explicit grants. Private staging requires separate human
+                    approval.
+                </p>
+            )}
             {(tab === "Playground" || tab === "Evaluation") &&
                 (directory.can_manage && effective.length ? (
                     <GitLabPanel
@@ -185,7 +242,9 @@ export function SystemDetail({
                             onChange={(e) => setQuery(e.target.value)}
                         />
                     </div>
-                    {!filtered.length && <p>No matching skills.</p>}
+                    {!filtered.length && !unavailable.length && (
+                        <p>No matching skills.</p>
+                    )}
                     {filtered.map((s) => (
                         <section className="skill-record" key={s.name}>
                             <div className="agent-heading">
@@ -212,6 +271,12 @@ export function SystemDetail({
                             </small>
                             {s.arguments && s.result && (
                                 <dl>
+                                    {s.schema_version && (
+                                        <>
+                                            <dt>Schema version</dt>
+                                            <dd>{s.schema_version}</dd>
+                                        </>
+                                    )}
                                     <dt>Inputs</dt>
                                     <dd>
                                         {Object.keys(
@@ -244,6 +309,21 @@ export function SystemDetail({
                             )}
                         </section>
                     ))}
+                    {unavailable.length > 0 && (
+                        <details>
+                            <summary>
+                                Planned skills · {unavailable.length}{" "}
+                                unavailable
+                            </summary>
+                            <p>These skills cannot be granted or run yet.</p>
+                            {unavailable.map((s) => (
+                                <p key={s.name}>
+                                    <code>{s.name}</code> · {s.dispatch} ·{" "}
+                                    {s.dependencies.join(", ")}
+                                </p>
+                            ))}
+                        </details>
+                    )}
                 </>
             )}
             {tab === "Repositories" &&
@@ -310,7 +390,8 @@ export function SystemDetail({
                     ))}
                 </>
             )}
-            {(tab === "Knowledge" || tab === "Indexing") &&
+            {!web &&
+                (tab === "Knowledge" || tab === "Indexing") &&
                 effective.includes("git_repository_index") && (
                     <GitIndex
                         key={"code-" + profile.id + profile.version}
@@ -319,7 +400,7 @@ export function SystemDetail({
                         admin={tab === "Indexing" && directory.can_manage}
                     />
                 )}
-            {(tab === "Knowledge" || tab === "Indexing") && (
+            {!web && (tab === "Knowledge" || tab === "Indexing") && (
                 <GitKnowledge
                     key={profile.id + profile.version}
                     api={api}
@@ -329,7 +410,7 @@ export function SystemDetail({
                     indexing={tab === "Indexing"}
                 />
             )}
-            {tab === "History" && (
+            {(tab === "History" || tab === "Settings") && (
                 <>
                     <h3>Configuration history · {profile.name}</h3>
                     {profile.profile && profile.revision !== undefined ? (

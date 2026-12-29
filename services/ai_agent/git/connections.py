@@ -124,6 +124,18 @@ def assigned(db, project, subject, admin=False, identifier=None):
                 ).fetchall()
             yield dict(
                 item,
+                staging_branches=[
+                    ref
+                    for ref in p.refs
+                    if ref.startswith("agent/")
+                    and ref != p.branch
+                    and ref in adapter.target.get("writable_refs", [])
+                    and ref not in adapter.target.get("protected", [])
+                ]
+                if getattr(adapter, "target", {}).get("web_patch_stage") is True
+                and p.paths == ["*"]
+                and "history" in p.options
+                else [],
                 operations=adapter.operations,
                 write_grants=sorted(
                     set(p.writes)
@@ -166,6 +178,9 @@ def save(db, project, owner, p, skills, adapter):
                 raise Unavailable
             # Immediately remove derived data when a policy is replaced.
             retire(db, p.repository_id)
+            db.execute(
+                "DELETE FROM ai_agent_project_profiles WHERE repository_id=%s", (p.repository_id,)
+            )
             db.execute(
                 "DELETE FROM ai_git_sync_schedules WHERE repository_id=%s", (p.repository_id,)
             )

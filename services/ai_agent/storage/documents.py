@@ -2,8 +2,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ..rag.embeddings import Chroma
-from ..rag.ingest import ModelUnavailable, Unavailable, digest, original, split
-from .chat import lock
+from ..rag.ingest import InvalidDocument, ModelUnavailable, Unavailable, digest, original, split
+from .chat import Conflict, lock
 from .meter import indexing
 
 FIELDS = "document_id,source,scope,revision,status,error,chunk_count,embedding_tokens,updated_at"
@@ -44,7 +44,32 @@ def with_preview(db, row):
            WHERE document_id=%s AND revision=%s ORDER BY ordinal LIMIT 3""",
         (row["document_id"], row["revision"]),
     ).fetchall()
+    if row["source"].startswith("official/"):
+        row["official"] = provenance(db, row["document_id"], row["revision"] or None)
     return {**row, "preview": preview}
+
+
+def provenance(db, did, revision):
+    return db.execute(
+        """SELECT publisher,version,url,section,rights,file_sha256,section_sha256,
+                  revision,retrieved_at,retired_at FROM ai_official_sources
+           WHERE document_id=%s AND (%s::int IS NULL OR revision=%s)
+           ORDER BY revision DESC LIMIT 1""",
+        (did, revision, revision),
+    ).fetchone()
+
+
+def retire(db, owner, did, revision):
+    lock(db, f"documents:{owner}")
+    row = owned_document(db, owner, did)
+    if row["revision"] != revision:
+        raise Conflict
+    if not db.execute(
+        """UPDATE ai_official_sources SET retired_at=coalesce(retired_at,now())
+           WHERE document_id=%s AND revision=%s""",
+        (did, revision),
+    ).rowcount:
+        raise MissingDocument
 
 
 def owned_document(db, owner, did):
@@ -95,13 +120,13 @@ def remove(db, options, owner, did):
     return cleanup(db, options, row)
 
 
-def index(db, options, owner, source, data, *, force=False):
+def index(db, options, owner, source, data, *, force=False, publication=None):
     # Serialize writes in this owner's namespace, including duplicate checks.
     lock(db, f"documents:{owner}")
     scope = "repository" if owner is None else "knowledge"
     if source.lower().endswith(".pdf") != data.startswith(b"%PDF-"):
-        from ..rag.ingest import InvalidDocument
-
+        raise InvalidDocument
+    if source.startswith("official/") != bool(publication):
         raise InvalidDocument
     checksum = digest(data)
     row = db.execute(
@@ -121,6 +146,15 @@ def index(db, options, owner, source, data, *, force=False):
             (owner, checksum, source),
         ).fetchone()
         if duplicate:
+            if publication:
+                previous = provenance(db, duplicate["document_id"], duplicate["revision"])
+                if (
+                    not previous
+                    or previous["retired_at"]
+                    or duplicate["source"] != source
+                    or any(previous[k] != v for k, v in publication.items())
+                ):
+                    raise Conflict
             return {**duplicate, "duplicate": True}, 200
     chunks = split(source, data, options)
     with db.transaction():
@@ -139,6 +173,28 @@ def index(db, options, owner, source, data, *, force=False):
                     updated_at=now(),error=NULL WHERE document_id=%s""",
             (rev, checksum, did),
         )
+        if publication:
+            db.execute(
+                """INSERT INTO ai_official_sources
+                (document_id,revision,publisher,version,url,section,rights,file_sha256,
+                section_sha256,approved_by,retrieved_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s,now()))""",
+                (
+                    did,
+                    rev,
+                    publication["publisher"],
+                    publication["version"],
+                    publication["url"],
+                    publication["section"],
+                    publication["rights"],
+                    publication["file_sha256"],
+                    checksum,
+                    owner,
+                    publication.get("retrieved_at"),
+                ),
+            )
+            citation = {k: publication[k] for k in ("publisher", "version", "url", "section")}
+            chunks = [(text, {**locator, "official": citation}) for text, locator in chunks]
         queue(db, did, rev)
     key = revision_key(row, rev)
     vectors = [(f"{key}:{i}", text) for i, (text, _) in enumerate(chunks)]
@@ -203,4 +259,13 @@ def reindex(db, options, owner, did):
         raise Unavailable from exc
     if digest(data) != row["content_hash"]:
         raise Unavailable
-    return index(db, options, owner, row["source"], data, force=True)[0]
+    publication = None
+    if row["source"].startswith("official/"):
+        publication = provenance(db, did, revision)
+        if (
+            not publication
+            or publication["retired_at"]
+            or publication["section_sha256"] != digest(data)
+        ):
+            raise InvalidDocument
+    return index(db, options, owner, row["source"], data, force=True, publication=publication)[0]

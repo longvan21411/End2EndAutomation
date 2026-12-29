@@ -1,6 +1,8 @@
 # Agent groups
 
-The [React/Node.js Expert register](react-node-agent/IMPLEMENTATION_STATUS.md) separates the current React/Express review skill from planned capabilities under `react_express`.
+The [UI/UX Expert proposal](ui-ux-agent/REQUIREMENTS.md) reserves the planned internal role `ui_ux`. See the [register](ui-ux-agent/IMPLEMENTATION_STATUS.md) for implementation status.
+
+The [React/Node.js Expert register](react-node-agent/IMPLEMENTATION_STATUS.md) tracks the 24 registered skills and remaining roadmap work under `react_express`.
 
 The [Git Agent register](git-agent/IMPLEMENTATION_STATUS.md) distinguishes verified capabilities from planned work. See [repository setup](WEB.md#connect-an-approved-repository) for live reads.
 
@@ -113,11 +115,23 @@ Keep Research with a source or Tool with chat enabled. Match each assigned docum
 | [Git](../../services/ai_agent/agents/system/git.py) | `git` | `git` | Interpret diffs, history and conflicts |
 | [CI/CD](../../services/ai_agent/agents/system/cicd.py) | `cicd` | `cicd` | Diagnose build, test and release jobs |
 | [.NET](../../services/ai_agent/agents/system/dotnet.py) | `dotnet` | `dotnet` | Review SDK, restore and build settings |
-| [React/Express](../../services/ai_agent/agents/system/react_express.py) | `react_express` | `react_express` | Trace UI and HTTP request handling |
+| [React/Node.js](../../services/ai_agent/agents/system/react_express.py) | `react_express` | `react_express` | Review React UI, Node.js runtime and Express request handling |
 | [C#](../../services/ai_agent/agents/system/csharp.py) | `csharp` | `csharp` | Review C# types, async and lifetime behavior |
 | [C++](../../services/ai_agent/agents/system/cpp.py) | `cpp` | `cpp` | Review ownership, resource lifetime and build failures |
 
 LangGraph calls the modules directly. [team.py](../../services/ai_agent/agents/team.py) keeps the original imports available. Keep role IDs stable for historical logs and token reports, and step names stable for checkpoint recovery. The `approval` step pauses for human input.
+
+### React/Node.js review
+
+Open **Agent Management → System Agents → React/Node.js Agent → Skills**. Select a User Agent to inspect its effective access. Authorized editors can assign `web_review` to a project profile. Save the revision and start a new conversation with that User Agent. The default project profiles still require authorized evidence.
+
+For [static repository analysis](react-node-agent/PROJECT_PROFILES.md#static-analysis-at-a-pinned-revision), assign `typescript_analysis` or `dependency_analysis` separately with Git tree and file access. The scoped API uses those grants. The [six React analysis reports](react-node-agent/REACT_ANALYSIS.md) and [six Node.js and Express reports](react-node-agent/NODE_ANALYSIS.md) can also be granted individually with Git tree and file reads.
+
+For a [request trace](react-node-agent/API_TRACING.md), grant `api_contract_review` and Git tree and file access. Add `express_route_analysis` to include matching server routes.
+
+Grant [browser_debug](react-node-agent/BROWSER_DEBUG.md) separately for explicit Playwright jobs against approved disposable builds. The API queues work for a dedicated worker.
+
+Try “Explain Node.js event loop behavior” or “Review React/Express middleware”. A bare “node” does not select this specialist. The review is tool-free. All 24 skills are registered. [Change review, tests and patch proposals](react-node-agent/REVIEW_AND_VERIFICATION.md) require separate explicit API calls and project grants. See the [phase register](react-node-agent/IMPLEMENTATION_STATUS.md).
 
 ## Configure User Agents
 
@@ -179,3 +193,5 @@ The [dispatcher](../../services/ai_agent/agents/domains.py) chooses the earliest
 | `cpp_review` | Explain the lifetime of this C++ reference. |
 
 For verification, inspect the actual workflow in Agent activity, then compare its event IDs and provider usage in Agent tokens. An evidence-only project without matches returns an insufficient-evidence response without making a model call.
+
+See the [React/Node.js dashboard](react-node-agent/DASHBOARD.md) for project-aware reports, test jobs, lesson reviews, private staging and local component evaluations. See the [release decision](react-node-agent/RELEASE.md) before considering production use.

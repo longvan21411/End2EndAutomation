@@ -1,5 +1,6 @@
 """Process at most ten due Git refreshes per invocation."""
 
+from functools import partial
 from uuid import uuid4
 
 from flask import g
@@ -33,6 +34,7 @@ def run_due(app):
                             db, project, rid, ref, scheduled=True
                         ),
                         scheduled=True,
+                        refresh=partial(routes.web_refresh, db, job["actor"], project, rid, ref),
                     )
                 except routes.AgentDenied:
                     db.execute(

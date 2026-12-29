@@ -23,7 +23,7 @@ def dispatch(
     skill = SKILLS.get((task.role, name))
     if (
         not skill
-        or not skill.handler
+        or not skill.review_handler
         or skill.requires_approval
         or not agent.can(task.role, name)
         or not agent.permits(payload)
@@ -82,7 +82,7 @@ def dispatch(
         )
 
     try:
-        raw = skill.handler(context.role, agent, args, history, search, infer)
+        raw = skill.review_handler(context.role, agent, args, history, search, infer)
         if isinstance(raw, tuple):
             error = raw[0]["error"]
             return outcome(

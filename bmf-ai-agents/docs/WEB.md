@@ -1,6 +1,8 @@
 # BMF Agent web workspace
 
-The [React/Node.js dashboard requirements](react-node-agent/REQUIREMENTS.md#agent-management-ui) describe planned extensions to System Agent details.
+The [UI/UX Agent workspace](ui-ux-agent/REQUIREMENTS.md#management-workspace) is planned.
+
+The [React/Node.js dashboard](react-node-agent/DASHBOARD.md) covers project analysis, jobs, private staging and local evaluations.
 
 Use [System Agent details](AGENT_GROUPS.md#inspect-a-system-agent) for skill grants, effective permissions and history. The [Git Agent register](git-agent/IMPLEMENTATION_STATUS.md) tracks additional capabilities.
 

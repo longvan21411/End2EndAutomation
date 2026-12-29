@@ -1,8 +1,16 @@
 # AI Agent data model
 
+The [UI/UX data model](ui-ux-agent/ARCHITECTURE.md#proposed-data-model) lists candidate records only.
+
 Persistence contracts for the [API](API_DESIGN.md). PostgreSQL determines ownership, visibility and workflow state. Original files support rebuilding the knowledge index. ChromaDB is a derived search index.
 
 ## PostgreSQL
+
+[Migration 029](../../services/ai_agent/storage/migrations/029_agent_jobs.sql) adds ai_agent_jobs for [isolated browser runs](react-node-agent/BROWSER_DEBUG.md). Each operation belongs to an owner, project, repository and skill. The row pins the Git SHA, policy scope, configuration, scenario digest and trace ID. It records the single attempt, lease, terminal status, cleanup and expiring sanitized JSON with its digest. [Test and verification jobs](react-node-agent/REVIEW_AND_VERIFICATION.md) reuse this table with trace ID zero. Verification jobs store the proposal in the initial artifact and retain it alongside the before and after matrix. This table is restricted in Data Explorer. The job API rechecks access before evidence delivery.
+
+[Migration 028](../../services/ai_agent/storage/migrations/028_project_profiles.sql) adds `ai_agent_project_profiles`. A project/repository foreign key binds derived records to a Git connection. The owner, repository, ref and analyzer identify one replaceable cache entry. Reuse requires the same policy revision and scope digest, assistant configuration and SHA. The [profile service](react-node-agent/PROJECT_PROFILES.md) validates live access before serving data. Cached JSON excludes file bodies and optional Git results. Phase 05 stores [bounded syntax and dependency views](react-node-agent/PROJECT_PROFILES.md#static-analysis-at-a-pinned-revision) under separate versioned analyzer keys in this same table. No schema change is required.
+
+[Migration 027](../../services/ai_agent/storage/migrations/027_official_sources.sql) adds `ai_official_sources` keyed by document ID and revision. Each approval stores publisher, compatibility version, pinned URL, section, usage rights, approving principal, retrieval and retirement timestamps, file and section digests. Join the document's active revision before use. Staging metadata alone grants no access. Document deletion cascades to these rows. No legacy document is automatically approved. See [official knowledge](react-node-agent/KNOWLEDGE.md).
 
 [Migration 009](../../services/ai_agent/storage/migrations/009_prompt_logs.sql) stores workflow-linked POST access records in ai_prompt_logs. Each record retains the Flask log message with the route template, level, request ID, status, duration and optional error code. These rows cascade on workflow deletion independently of the rolling 200-request trace feed. Historical requests outside that feed cannot be reconstructed. System logs reads message timestamps and agent events from their existing tables.
 
@@ -151,3 +159,11 @@ The [monitor](../../services/ai_agent/git/monitor.py) reads the existing workflo
 [Migration 025](../../services/ai_agent/storage/migrations/025_git_actions.sql) adds an empty repository writes array. Existing read grants do not authorize changes. ai_git_actions binds a principal, configuration, repository, payload, state, deadline and decision. A partial unique index serializes unresolved dispatches. ai_git_action_events retains decision outcomes without patches. ai_git_staging points to one immutable tree per repository, owner and branch. ai_git_requests and ai_git_comments reference their authorizing actions. Retain audit rows during rollback. No token or chat migration is required.
 
 [Migration 026](../../services/ai_agent/storage/migrations/026_git_approval_mode.sql) allows an explicit approval mode on a per-subject repository assignment. Upgrades retain read mode. Save the policy again to opt in eligible deployment writers. Every decision also rechecks live grants. Reverting application code requires disabling writes and draining outstanding decisions first.
+
+[Migration 030](../../services/ai_agent/storage/migrations/030_web_lessons.sql) stores [verified React/Node.js lessons](react-node-agent/PROJECT_MEMORY.md) and review events. A partial unique index permits one publication per repository, ref and path. A run can supply only one candidate.
+
+[Migration 031](../../services/ai_agent/storage/migrations/031_web_observations.sql) adds ai_web_operations for owner-scoped request correlation and ai_worker_polls for the latest scheduler observation per skill. [Monitoring](react-node-agent/MONITORING.md) uses the existing metering ledger directly. Operation references can outlive an expired job. Deleting the linked workflow or repository cascades to its operations.
+
+[Private staging](react-node-agent/REVIEW_AND_VERIFICATION.md#private-staging) reuses ai_git_actions and ai_git_action_events with web_patch_stage and the verification run UUID. Git stores the private tree. The approval snapshot retains digests and object IDs without copying the source or suite.
+
+[React/Node.js component evaluation](react-node-agent/RELEASE.md) reuses migration 024. ai_git_evaluation_runs separates owner, project, configuration, suite, key and baseline. ai_git_evaluations stores fixed inputs, expected and observed trials, checks and durations. Git and React/Node.js reports filter by suite. Live grades stay outside PostgreSQL.

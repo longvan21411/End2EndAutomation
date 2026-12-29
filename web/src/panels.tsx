@@ -1,3 +1,4 @@
+import { WebMonitor } from "./web-monitor";
 import { GitMonitor } from "./git-monitor";
 import { useSystemRoles } from "./registry";
 import { LogExport, workflowLog } from "./log-export";
@@ -216,6 +217,7 @@ export function Documents({
             </div>
             <p>PDF, Markdown or plain text · Up to 20 MiB per file</p>
             <GitMonitor view="documents" api={api} refresh={items.length} />
+            <WebMonitor view="documents" api={api} refresh={items.length} />
             {result && (
                 <IndexSummary result={result} close={() => showResult()} />
             )}
@@ -485,6 +487,7 @@ export function ActivityList({
             : undefined;
     return (
         <section className="page activity">
+            <WebMonitor view="activity" api={api} workflow={selected} />
             <div className="split">
                 <h2>Agent activity</h2>
                 <select

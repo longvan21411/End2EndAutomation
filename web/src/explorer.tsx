@@ -1,3 +1,4 @@
+import { WebMonitor } from "./web-monitor";
 import { GitMonitor } from "./git-monitor";
 import { useState, useEffect } from "react";
 import {
@@ -156,6 +157,11 @@ export function Explorer({
             ) : (
                 <>
                     <GitMonitor
+                        view="explorer"
+                        api={api}
+                        refresh={refresh + tick}
+                    />
+                    <WebMonitor
                         view="explorer"
                         api={api}
                         refresh={refresh + tick}

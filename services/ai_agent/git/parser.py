@@ -1,6 +1,7 @@
 """Static syntax trees only. Never import or execute repository code."""
 
 import re
+import warnings
 from hashlib import sha256
 from pathlib import PurePosixPath
 
@@ -11,8 +12,12 @@ from tree_sitter import Language, Parser
 
 from .policy import SECRET
 
-VERSION = "tree-sitter-0.25.2/py0.25.0/ts0.23.2/cs0.23.1/chunks-v1"
+VERSION = "tree-sitter-0.25.2/py0.25.0/ts0.23.2/cs0.23.1/chunks-v2"
+WEB = (".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs")
 GRAMMARS = {
+    **dict.fromkeys((".js", ".mjs", ".cjs"), ("JavaScript", tree_sitter_typescript.language_tsx)),
+    ".jsx": ("JSX", tree_sitter_typescript.language_tsx),
+    **dict.fromkeys((".mts", ".cts"), ("TypeScript", tree_sitter_typescript.language_typescript)),
     ".py": ("Python", tree_sitter_python.language),
     ".ts": ("TypeScript", tree_sitter_typescript.language_typescript),
     ".tsx": ("TSX", tree_sitter_typescript.language_tsx),
@@ -43,8 +48,25 @@ DEFINITIONS = {
 IMPORTS = {"import_statement", "import_from_statement", "using_directive"}
 
 
+def syntax_tree(raw, grammar, seconds=0.25):
+    if seconds <= 0:
+        raise TimeoutError
+    engine = Parser(Language(grammar()))
+    # In the pinned 0.25.2 binding progress_callback is ignored for byte input.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        engine.timeout_micros = max(1, int(seconds * 1_000_000))
+    try:
+        return engine.parse(raw).root_node
+    except ValueError:
+        raise TimeoutError from None
+
+
 def extract(raw, grammar):
-    root = Parser(Language(grammar())).parse(raw).root_node
+    try:
+        root = syntax_tree(raw, grammar)
+    except TimeoutError:
+        return "timeout fallback", [], []
     if root.has_error:
         return "syntax fallback", [], []
     symbols, imports = [], []

@@ -1,3 +1,4 @@
+import { WebMonitor } from "./web-monitor";
 import { GitMonitor } from "./git-monitor";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -256,6 +257,7 @@ export function StatusPanel({ api, refresh }: { api: Api; refresh: number }) {
                 </label>
             </div>
             <GitMonitor view="status" api={api} refresh={snapshot?.at} />
+            <WebMonitor view="status" api={api} refresh={snapshot?.at} />
             <div className="box monitor-summary" aria-live="polite">
                 <div className="split">
                     <strong>{overall}</strong>

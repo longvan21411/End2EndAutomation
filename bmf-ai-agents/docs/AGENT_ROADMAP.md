@@ -1,5 +1,7 @@
 # Agent architecture roadmap
 
+The proposed [UI/UX Expert roadmap](ui-ux-agent/IMPLEMENTATION_PLAN.md) starts with **Implement UI/UX Agent Phase 01**.
+
 The [React/Node.js Expert roadmap](react-node-agent/IMPLEMENTATION_PLAN.md) has its own 17 phases. Start with **Implement React Node Agent Phase 01**.
 
 The separate [Git Agent Expert roadmap](git-agent/IMPLEMENTATION_PLAN.md) uses **Git Agent Phase NN** for its 17 phases.

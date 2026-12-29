@@ -74,6 +74,9 @@ def collect(question, lookup, budget=3):
         attempts.append({"query": query, "references": refs})
         if isinstance(hits, SearchResults):
             attempts[-1]["storage"] = hits.evidence
+            if hits.notice:
+                attempts[-1]["notice"] = hits.notice
+                return [], attempts
         for hit in hits:
             ref = hit["citation"]
             key = (
@@ -104,7 +107,9 @@ def answer(payload, history, lookup, invoke, allowed, *, defer_tools=False):
     matches, attempts = [], []
     if source != "chat":
         matches, attempts = collect(question, lambda q: lookup(source, q))
-    if source in PERSONAL:
+    if attempts and attempts[-1].get("notice"):
+        result = local(attempts[-1]["notice"])
+    elif source in PERSONAL:
         label = "Your saved excerpts" if source == "chat_memory" else "Your approved lessons"
         result = local(
             label + " (unverified)\n" + "\n".join("- " + r["excerpt"] for r in matches)

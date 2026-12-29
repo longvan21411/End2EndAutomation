@@ -42,6 +42,11 @@ class Upgrade(unittest.TestCase):
                             VALUES (%s,%s,1,'user','Saved question')""",
                             (sid, owner),
                         )
+                db.execute(
+                    """INSERT INTO ai_documents(owner_id,scope,source,content_hash,status)
+                    VALUES (%s,'knowledge','legacy.md','legacy','ready')""",
+                    (owner,),
+                )
                 db.execute("""INSERT INTO ai_git_repositories
                     (project,provider,locator,name,credential,branch,options)
                     VALUES ('cfw','local','old','Legacy','','main','{history}')""")
@@ -80,7 +85,28 @@ class Upgrade(unittest.TestCase):
                         db.execute("SELECT count(*) n FROM ai_migrations").fetchone()["n"],
                         len(paths) if dbname == name else 24,
                     )
+                    self.assertEqual(
+                        db.execute("SELECT source FROM ai_documents").fetchone()["source"],
+                        "legacy.md",
+                    )
                     if dbname == name:
+                        self.assertIsNone(db.execute("SELECT 1 FROM ai_web_lessons").fetchone())
+                        for name in ("ai_web_operations", "ai_worker_polls"):
+                            self.assertIsNone(
+                                db.execute(
+                                    sql.SQL("SELECT 1 FROM {}").format(sql.Identifier(name))
+                                ).fetchone()
+                            )
+                        self.assertIsNone(db.execute("SELECT 1 FROM ai_agent_jobs").fetchone())
+                        self.assertIsNone(
+                            db.execute("SELECT 1 FROM ai_agent_project_profiles").fetchone()
+                        )
+                        self.assertEqual(
+                            db.execute("SELECT count(*) AS n FROM ai_official_sources").fetchone()[
+                                "n"
+                            ],
+                            0,
+                        )
                         self.assertEqual(
                             db.execute("SELECT writes FROM ai_git_repositories").fetchone()[
                                 "writes"

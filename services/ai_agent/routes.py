@@ -16,14 +16,23 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from observability import ai
 
 from . import monitoring
-from .agents import registry
-from .agents.system import planner
+from .agents import (
+    change_review,
+    registry,
+    web_dashboard,
+    web_evaluation,
+    web_memory,
+    web_monitor,
+    web_profile,
+)
+from .agents.system import planner, react_express
 from .config import BMFSettings, load_config
 from .core.llm import build_client, infer
 from .git import actions, browse, connections, evaluation, indexing, lessons, synchronization
 from .git import monitor as git_metrics
 from .limits import RateLimit
-from .rag import decision, ingest, retrieve
+from .rag import decision, ingest, official, retrieve
+from .runner import browser, staging, suites
 from .schemas import (
     ChatRequest,
     DecisionRequest,
@@ -800,6 +809,23 @@ def git_revision(db, owner, identifier, payload):
     return {"revision": sha}
 
 
+@ai_agent_bp.route("/agents/<identifier>/react-node/evaluations", methods=["GET", "POST"])
+@owned
+def web_evaluations(db, owner, identifier, **kwargs):
+    agent = assistants(db).get(identifier)
+    if not agent_admin() or not agent or not agent.can("react_express", "web_review"):
+        raise AgentDenied
+    options = {"suite": web_evaluation.VERSION, "summarize": web_evaluation.metrics}
+    if request.method == "POST":
+        key = request.headers.get("Idempotency-Key")
+        if not key or invalid_key(key):
+            return error(400, "invalid_request", "Supply an evaluation key.")
+        evaluation.run_suite(
+            db, owner, agent, "web:" + key, execute_cases=web_evaluation.execute, **options
+        )
+    return evaluation.report(db, owner, agent, **options)
+
+
 @ai_agent_bp.route("/agents/<identifier>/git/evaluations", methods=["GET", "POST"])
 @owned
 def git_evaluations(db, owner, identifier, **kwargs):
@@ -1032,7 +1058,7 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             raise AgentDenied
         payload = payload.model_copy(update={"use_documents": True})
 
-    def lookup(source, query):
+    def lookup(source, query, *, official_question=None):
         if source != "documents" and source not in agent.sources:
             return []
         if source == "documents" and "knowledge" not in agent.sources:
@@ -1054,6 +1080,7 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             payload.top_k,
             source,
             documents=None if agent.id == "general" else set(agent.documents),
+            official_question=official_question if source != "repository" else None,
         )
         if evidence is not None:
             for match in matches:
@@ -1241,6 +1268,27 @@ def repository_access():
     return g.ai_subject in rag_options().readers
 
 
+@ai_agent_bp.post("/documents/official")
+@owned(schema=official.Publication)
+def import_official(db, owner, payload):
+    if not agent_admin():
+        raise AgentDenied
+    data = official.fetch(payload)
+    row, code = documents.index(
+        db, rag_options(), owner, payload.source, data, publication=payload.metadata()
+    )
+    return serialize(documents.with_preview(db, row)), code
+
+
+@ai_agent_bp.post("/documents/<uuid:did>/retire")
+@owned(schema=official.Retirement)
+def retire_official(db, owner, did, payload):
+    if not agent_admin():
+        raise AgentDenied
+    documents.retire(db, owner, did, payload.revision)
+    return "", 204
+
+
 @ai_agent_bp.post("/documents")
 @owned
 def upload_document(db, owner):
@@ -1383,6 +1431,273 @@ def repository_profile(db, identifier):
     return agent
 
 
+@ai_agent_bp.post("/react-node/monitor")
+@owned(schema=web_monitor.Query)
+def monitor_web(db, owner, payload):
+    try:
+        return web_monitor.report(
+            db,
+            owner,
+            g.ai_subject,
+            assistants(db),
+            current_app.config,
+            payload,
+            repository_access(),
+        )
+    except connections.Unavailable:
+        raise AgentDenied from None
+
+
+def observe_web(default):
+    def decorate(view):
+        @wraps(view)
+        def observed(db, owner, identifier, payload, **kwargs):
+            start = monotonic()
+            agent = repository_profile(db, identifier)
+            try:
+                wid = web_monitor.link(db, owner, agent, request.headers.get("X-AI-Workflow"))
+            except connections.Unavailable:
+                raise AgentDenied from None
+            response = view(db, owner, identifier, payload=payload, **kwargs)
+            try:
+                with db.transaction():
+                    web_monitor.record(
+                        db,
+                        owner,
+                        g.request_id,
+                        agent,
+                        kwargs.get("skill", default),
+                        payload,
+                        wid,
+                        start,
+                        response,
+                    )
+            except psycopg.Error:
+                current_app.logger.warning("React/Node.js operation telemetry unavailable")
+            return response
+
+        return observed
+
+    return decorate
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/dashboard")
+@owned(schema=web_dashboard.Query)
+def web_reports(db, owner, identifier, payload):
+    try:
+        return web_dashboard.read(
+            db,
+            owner,
+            g.ai_subject,
+            assistants(db).get(identifier),
+            current_app.config,
+            payload,
+            repository_access(),
+        )
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+
+
+def web_refresh(db, owner, identifier, rid, ref, sha):
+    web_memory.refresh(
+        db,
+        owner,
+        g.ai_subject,
+        repository_profile(db, identifier),
+        current_app.config,
+        rid,
+        ref,
+        sha,
+    )
+
+
+@ai_agent_bp.get(
+    "/agents/<identifier>/react-node/<uuid:rid>/<any(lessons,approved):view>/<path:ref>"
+)
+@owned
+def web_lessons(db, owner, identifier, rid, view, ref, cursor, limit):
+    try:
+        rows = web_memory.listing(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            current_app.config,
+            rid,
+            ref,
+            agent_admin(),
+            view == "approved",
+            cursor,
+            limit + 1,
+        )
+        return collection(rows, limit, "lesson_id")
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/lessons")
+@owned(schema=web_memory.Candidate)
+def propose_web_lesson(db, owner, identifier, payload):
+    try:
+        return web_memory.propose(
+            db, owner, g.ai_subject, repository_profile(db, identifier), current_app.config, payload
+        )
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/lessons/<uuid:lid>")
+@owned(schema=lessons.Decision)
+def review_web_lesson(db, owner, identifier, lid, payload):
+    if not agent_admin():
+        raise AgentDenied
+    try:
+        return web_memory.decide(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            current_app.config,
+            lid,
+            payload,
+        )
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/test_generation")
+@owned(schema=suites.Request)
+@observe_web("test_generation")
+def preview_suite(db, owner, identifier, payload):
+    return inspect_web(db, owner, identifier, payload, "test_generation")
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/patch_generation")
+@owned(schema=suites.PatchRequest)
+@observe_web("patch_generation")
+def preview_patch(db, owner, identifier, payload):
+    return inspect_web(db, owner, identifier, payload, "patch_generation")
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/test_execution")
+@owned(schema=suites.Submit)
+@observe_web("test_execution")
+def submit_suite(db, owner, identifier, payload):
+    return suite_operation(db, owner, identifier, payload, "test_execution")
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/patch_verification")
+@owned(schema=suites.PatchSubmit)
+@observe_web("patch_verification")
+def submit_patch(db, owner, identifier, payload):
+    return suite_operation(db, owner, identifier, payload, "patch_verification")
+
+
+@ai_agent_bp.post(
+    f"/agents/<identifier>/react-node/<any({','.join(react_express.JOBS)}):skill>/<uuid:run>"
+)
+@owned(schema=browser.Control)
+def control_suite(db, owner, identifier, payload, skill, run):
+    return suite_operation(db, owner, identifier, payload, skill, run)
+
+
+def suite_operation(db, owner, identifier, payload, skill, run=None):
+    agent = repository_profile(db, identifier)
+    try:
+        if run:
+            return suites.control(
+                db, owner, g.ai_subject, agent, run, payload.action, current_app.config, skill
+            )
+        handler = registry.SKILLS["react_express", skill].job_handler
+        return handler(db, owner, g.ai_subject, agent, payload, current_app.config, skill), 202
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/browser_debug")
+@owned(schema=browser.Submit)
+@observe_web("browser_debug")
+def submit_browser(db, owner, identifier, payload):
+    handler = registry.SKILLS["react_express", browser.SKILL].job_handler
+    try:
+        return handler(
+            db, owner, g.ai_subject, repository_profile(db, identifier), payload, current_app.config
+        ), 202
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/browser_debug/<uuid:run>")
+@owned(schema=browser.Control)
+def control_browser(db, owner, identifier, run, payload):
+    try:
+        return browser.control(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            run,
+            payload.action,
+            current_app.config,
+        )
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post(f"/agents/<identifier>/react-node/<any({','.join(react_express.CHANGES)}):skill>")
+@owned(schema=change_review.Request)
+@observe_web("code_review")
+def react_node_changes(db, owner, identifier, payload, skill):
+    return inspect_web(db, owner, identifier, payload, skill)
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/profile")
+@ai_agent_bp.post(
+    f"/agents/<identifier>/react-node/<any({','.join(react_express.ANALYSIS)}):skill>"
+)
+@owned(schema=web_profile.ProfileRequest)
+@observe_web("profile")
+def react_node_profile(db, owner, identifier, payload, skill=None):
+    return inspect_web(db, owner, identifier, payload, skill)
+
+
+def inspect_web(db, owner, identifier, payload, skill):
+    agent = repository_profile(db, identifier)
+    try:
+        if skill:
+            handler = registry.SKILLS["react_express", skill].analysis_handler
+            if not handler:
+                raise AgentDenied
+            return handler(db, owner, g.ai_subject, agent, payload, current_app.config, skill)
+        return web_profile.profile(db, owner, g.ai_subject, agent, payload, current_app.config)
+    except browse.Stale:
+        return error(409, "git_stale", "The repository revision changed. Refresh the profile.")
+    except (connections.Unavailable, browse.Unsupported, browse.Clarify):
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
 @ai_agent_bp.get("/agents/<identifier>/git/repositories")
 @owned
 def git_repositories(db, owner, identifier, cursor, limit):
@@ -1396,6 +1711,8 @@ def git_repositories(db, owner, identifier, cursor, limit):
         row["write_grants"] = [
             skill for skill in row["write_grants"] if approver() and agent.can("git", skill)
         ]
+        if "git_stage" not in row["write_grants"]:
+            row["staging_branches"] = []
         row["grants"] = [skill for skill in row["grants"] if agent.can("git", skill)]
         row["repository_id"] = UUID(row["repository_id"])
     return collection(rows, limit, "repository_id")
@@ -1521,7 +1838,15 @@ def git_repository_sync(db, owner, identifier, rid, payload):
             return {**result, "can_schedule": schedule_allowed(g.ai_subject)}
         if payload.action == "run":
             return synchronization.run(
-                db, rag_options(), identifier, rid, payload.ref, owner, g.request_id, authorize
+                db,
+                rag_options(),
+                identifier,
+                rid,
+                payload.ref,
+                owner,
+                g.request_id,
+                authorize,
+                refresh=partial(web_refresh, db, owner, identifier, rid, payload.ref),
             )
         return synchronization.configure(db, identifier, p, owner, payload)
     except indexing.Busy:
@@ -1586,6 +1911,39 @@ def git_monitor(db, owner, payload):
     if any(current.get(a.id) != a for a in profiles):
         raise AgentDenied
     return data
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/stage")
+@owned(schema=staging.Request)
+def web_stage(db, owner, identifier, payload):
+    if not approver():
+        raise AgentDenied
+    try:
+        return staging.propose(
+            db, repository_profile(db, identifier), g.ai_subject, owner, payload, current_app.config
+        )
+    except actions.INVALID:
+        raise AgentDenied from None
+
+
+@ai_agent_bp.post("/agents/<identifier>/react-node/stage/<uuid:aid>")
+@owned(schema=actions.Decision)
+def web_stage_decide(db, owner, identifier, aid, payload):
+    if not approver():
+        raise AgentDenied
+    try:
+        return staging.decide(
+            db,
+            repository_profile(db, identifier),
+            g.ai_subject,
+            owner,
+            aid,
+            payload,
+            current_app.config,
+            lambda: assistants(db).get(identifier),
+        )
+    except actions.INVALID:
+        raise AgentDenied from None
 
 
 @ai_agent_bp.post("/agents/<identifier>/git/actions")

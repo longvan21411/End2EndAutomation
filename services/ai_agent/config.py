@@ -50,6 +50,8 @@ def load_config() -> dict:
         "AI_SCHEDULED_SUBJECTS": values.get("AI_SCHEDULED_SUBJECTS", ""),
         "AI_AGENT_ADMINS": values.get("AI_AGENT_ADMINS", ""),
         "AI_EXPLORER_ADMINS": values.get("AI_EXPLORER_ADMINS", ""),
+        "AI_BROWSER_TARGETS": values.get("AI_BROWSER_TARGETS") or "[]",
+        "AI_TEST_TARGETS": values.get("AI_TEST_TARGETS") or "[]",
         "AI_USER_AGENTS": values.get("AI_USER_AGENTS", ""),
         "AI_AGENT_TOOL_PERMISSIONS": values.get("AI_AGENT_TOOL_PERMISSIONS", ""),
         "AI_CATALOG_ORIGIN": values.get("AI_CATALOG_ORIGIN") or "http://127.0.0.1:5177",

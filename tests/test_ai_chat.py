@@ -255,7 +255,42 @@ class PostgresTests(unittest.TestCase):
             {k: r["required_skills"] for k, r in roles.items() if r["required_skills"]}, CORE
         )
         self.assertEqual(roles["research"]["project_skills"], ["knowledge", "repository"])
+        self.assertEqual(
+            roles["react_express"]["project_skills"],
+            [
+                "api_contract_review",
+                "architecture_review",
+                "browser_debug",
+                "code_review",
+                "database_query_review",
+                "dependency_analysis",
+                "express_middleware_review",
+                "express_route_analysis",
+                "node_async_analysis",
+                "node_memory_analysis",
+                "node_runtime_analysis",
+                "patch_generation",
+                "patch_verification",
+                "react_component_analysis",
+                "react_error_handling",
+                "react_hooks_review",
+                "react_performance",
+                "react_render_debug",
+                "react_state_analysis",
+                "react_ui_review",
+                "test_execution",
+                "test_generation",
+                "typescript_analysis",
+                "web_review",
+            ],
+        )
+        for limits in ({"max_attempts": 0}, {"max_attempts": 4}, {"model_timeout_seconds": 121}):
+            bad = {**data, "profile": {**profile, **limits}}
+            self.assertEqual(self.client.post(path, headers=ALICE, json=bad).status_code, 400)
         for skills in [
+            {**profile["skills"], "react_express": ["unknown"]},
+            {**profile["skills"], "react_express": ["patch_verification", "unknown_patch"]},
+            {**profile["skills"], "react_express": []},
             {**profile["skills"], "git": []},
             {**profile["skills"], "git": ["chat"]},
             {**profile["skills"], "research": ["chat_memory"]},
@@ -397,7 +432,7 @@ class PostgresTests(unittest.TestCase):
             "name": "Audit",
             "subjects": ["alice"],
             "instructions": "Original instructions",
-            "skills": {**CORE, "tool": ["chat"]},
+            "skills": {**CORE, "tool": ["chat"], "react_express": ["web_review"]},
         }
         data = {"profile": profile, "enabled": True, "revision": 0}
         self.assertEqual(self.client.post(base, headers=ALICE, json=data).status_code, 201)
@@ -407,9 +442,23 @@ class PostgresTests(unittest.TestCase):
         self.factory.return_value.invoke.return_value = AIMessage(
             content="Retained", usage_metadata=USAGE
         )
-        self.assertEqual(self.send(sid, "hello").status_code, 200)
+
+        def effective():
+            directory = self.client.get(base + "/management", headers=ALICE).json
+            return next(a for a in directory["user"] if a["id"] == key)["effective_skills"]
+
+        self.assertEqual(effective()["react_express"], ["web_review"])
+        self.assertEqual(self.send(sid, "Review Node.js async code").status_code, 200)
+        self.assertIn(
+            "React/Node.js specialist",
+            self.factory.return_value.invoke.call_args.args[0][0].content,
+        )
         data.update(enabled=False, revision=1)
         self.assertEqual(self.client.put(path, headers=ALICE, json=data).status_code, 200)
+        self.assertEqual(effective(), {})
+        self.assertEqual(self.send(sid, "Review Node.js").status_code, 403)
+        self.factory.return_value.invoke.assert_called_once()
+        del profile["skills"]["react_express"]
         profile.update(instructions="New policy", subjects=["bob"])
         data["revision"] = 2
         self.assertEqual(self.client.put(path, headers=ALICE, json=data).status_code, 200)
@@ -465,6 +514,7 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(self.client.post(restore, headers=ALICE, json=request).status_code, 409)
         history = self.client.get(versions, headers=ALICE).json["items"]
         self.assertEqual(len(history), 4)
+        self.assertEqual(effective()["react_express"], ["web_review"])
         self.assertEqual(history[0]["restored_from"], 1)
         self.assertEqual(history[0]["editor"], "alice")
         self.assertTrue(history[0]["changed_at"])

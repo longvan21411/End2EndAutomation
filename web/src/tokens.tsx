@@ -1,3 +1,4 @@
+import { WebMonitor } from "./web-monitor";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, RefreshCw } from "lucide-react";
 import { useSystemRoles } from "./registry";
@@ -532,6 +533,12 @@ export function TokenDashboard({
     }
     return (
         <section ref={top} className="page tokens">
+            <WebMonitor
+                view="tokens"
+                api={api}
+                workflow={workflow}
+                refresh={tick}
+            />
             <div className="split">
                 {workflow ? (
                     <button className="token-link" onClick={() => inspect("")}>

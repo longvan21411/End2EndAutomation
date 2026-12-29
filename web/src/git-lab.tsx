@@ -12,10 +12,13 @@ type Run = {
     configuration: string;
     created_at: string;
     suite: string;
+    manifest?: string;
+    trials?: number;
+    duration_ms?: number;
     passed: boolean;
     failures: string[];
     regressions: string[];
-    metrics: Record<string, { passed: number; total: number }>;
+    metrics: Record<string, { passed: number; total: number; ci95?: number[] }>;
     total: number;
     skipped: number;
     cases: { case_id: string; category: string }[];
@@ -26,10 +29,12 @@ export function GitLabPanel({
     api,
     id,
     evaluation,
+    web = false,
 }: {
     api: Api;
     id: string;
     evaluation: boolean;
+    web?: boolean;
 }) {
     const [repos, setRepos] = useState<Repo[]>([]);
     const [runs, setRuns] = useState<Run[]>();
@@ -41,7 +46,7 @@ export function GitLabPanel({
     }>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
-    const path = "/agents/" + id + "/git/";
+    const path = "/agents/" + id + (web ? "/react-node/" : "/git/");
     useEffect(() => {
         let active = true;
         const call = evaluation
@@ -110,11 +115,25 @@ export function GitLabPanel({
             {error && <p role="alert">{error}</p>}
             {evaluation ? (
                 <>
-                    <h3>Git component evaluation</h3>
-                    <p>
-                        250 fixed read-only cases. Model answers and write
-                        approvals are not evaluated.
-                    </p>
+                    {web ? (
+                        <>
+                            <h3>React/Node.js component evaluation</h3>
+                            <p>
+                                300 local cases, two trials each. No model calls
+                                or inference charges. Production release
+                                requires separate live grades and operational
+                                checks.
+                            </p>
+                        </>
+                    ) : (
+                        <>
+                            <h3>Git component evaluation</h3>
+                            <p>
+                                250 fixed read-only cases. Model answers and
+                                write approvals are not evaluated.
+                            </p>
+                        </>
+                    )}
                     <button
                         disabled={busy || !runs}
                         onClick={() => void start()}
@@ -129,6 +148,12 @@ export function GitLabPanel({
                                 {run.suite} · {run.passed ? "Passed" : "Failed"}{" "}
                                 · {run.total} cases · {run.skipped} skipped
                             </p>
+                            {web && (
+                                <p>
+                                    Manifest {run.manifest} · {run.duration_ms}{" "}
+                                    ms · {run.trials} trials per case
+                                </p>
+                            )}
                             {Object.entries(run.metrics).map(([k, v]) => (
                                 <p key={k}>
                                     {k === "disclosed"
@@ -140,6 +165,15 @@ export function GitLabPanel({
                                               1,
                                           ) + "%"
                                         : "Not evaluated"}
+                                    {v.ci95 &&
+                                        " · 95% CI " +
+                                            v.ci95
+                                                .map(
+                                                    (n) =>
+                                                        (100 * n).toFixed(1) +
+                                                        "%",
+                                                )
+                                                .join("–")}
                                 </p>
                             ))}
                             <p>

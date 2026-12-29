@@ -1,3 +1,4 @@
+import { clearWebLink, webLink } from "./web-expert";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -84,6 +85,8 @@ function Workspace({
     }, []);
     const [collapsed, setCollapsed] = useState(false);
     const [page, setPage] = useState<Page>(() => {
+        if (sessionStorage.getItem(tabKey) && webLink().has("react-node"))
+            return "Agent Management";
         const saved = sessionStorage.getItem(pageKey);
         return sessionStorage.getItem(tabKey) &&
             saved &&
@@ -260,6 +263,8 @@ function Workspace({
         });
     }
     function authorize(next: Page = "Chat") {
+        if (!connected && next === "Chat" && webLink().has("react-node"))
+            next = "Agent Management";
         if (connected) return true;
         setTarget(next);
         setRename(false);
@@ -338,6 +343,7 @@ function Workspace({
         );
     }
     async function loadPage(next: Page) {
+        if (next !== "Agent Management") clearWebLink();
         setPage(next);
         setPanelState("loading");
         try {
@@ -354,6 +360,18 @@ function Workspace({
             setPanelState("failed");
         }
     }
+    useEffect(() => {
+        function followLink() {
+            if (connected && webLink().has("react-node")) {
+                setJump("");
+                loadPage("Agent Management").catch((e) =>
+                    setError(errorText(e)),
+                );
+            }
+        }
+        window.addEventListener("hashchange", followLink);
+        return () => window.removeEventListener("hashchange", followLink);
+    }, [connected]);
     const [jump, setJump] = useState("");
     const [tokenRefresh, setTokenRefresh] = useState(0);
     function navigate(next: Page, id = "") {
@@ -1229,6 +1247,7 @@ function App() {
             key={workspace}
             expired={expired}
             disconnect={(timedOut) => {
+                clearWebLink();
                 sessionStorage.removeItem(agentKey);
                 sessionStorage.removeItem("bmf.tokens");
                 sessionStorage.removeItem(tabKey);

@@ -56,7 +56,8 @@ def main():
         thread.start()
         try:
             subprocess.run(
-                ["npm", "test"],
+                ["npm", "test"]
+                + (["--", "--grep", os.environ["AI_WEB_GREP"]] if os.getenv("AI_WEB_GREP") else []),
                 cwd="web",
                 env={
                     **os.environ,

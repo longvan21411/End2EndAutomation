@@ -12,7 +12,8 @@ from ..git.impact import IMPACT, analyze
 from ..git.pull_requests import REQUESTS, pull_request
 from ..git.search import SEARCH, search
 from ..git.write_catalog import WRITES
-from . import domains
+from ..runner import browser, suites
+from . import change_review, domains, web_graph
 from .contracts import ReviewArguments, ReviewDraft
 from .system import api, planner, research, response, reviewer, tool
 
@@ -34,7 +35,9 @@ class Skill:
     role: str
     name: str
     requires_approval: bool = False
-    handler: Callable | None = None
+    review_handler: Callable | None = None
+    analysis_handler: Callable | None = None
+    job_handler: Callable | None = None
     read_handler: Callable | None = None
     timeout_seconds: float = 120
     max_attempts: int = 3
@@ -93,8 +96,64 @@ class Skill:
             entry["dependencies"].extend(
                 ["Ready source index", "MiniLM and ChromaDB for similarity"]
             )
-        if self.handler:
+        if self.analysis_handler:
             entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                source=self.analysis_handler.__module__.replace(".", "/") + ".py",
+                description=(module.ANALYSIS | module.CHANGES | module.PREVIEWS)[self.name],
+                dependencies=["PostgreSQL", "git_repository_tree", "git_file_read", "Tree-sitter"],
+                timeout_seconds=12,
+                max_attempts=1,
+                max_searches=0,
+            )
+            if self.name in module.CHANGES:
+                entry["dependencies"].append("git_diff_analysis")
+        if self.job_handler:
+            entry.update(
+                dispatch="job",
+                effect="execute",
+                available=True,
+                schema_version=1,
+                description="Run an approved chat scenario in an isolated Playwright browser.",
+                source="services/ai_agent/runner/browser.py",
+                dependencies=[
+                    "PostgreSQL",
+                    "git_repository_tree",
+                    "git_file_read",
+                    "api_contract_review",
+                    "Approved browser worker",
+                ],
+                timeout_seconds=40,
+                max_attempts=1,
+                max_searches=0,
+            )
+            if self.name in module.JOBS:
+                entry.update(
+                    description=module.JOBS[self.name],
+                    source="services/ai_agent/runner/suites.py",
+                    dependencies=[
+                        "PostgreSQL",
+                        "git_repository_tree",
+                        "git_file_read",
+                        "test_generation",
+                        "Approved isolated test profile",
+                    ],
+                    timeout_seconds=30,
+                )
+                if self.name == "patch_verification":
+                    entry["timeout_seconds"] = 60
+                    entry["dependencies"].extend(["test_execution", "patch_generation"])
+        if self.name == "patch_generation":
+            entry["dependencies"].extend(
+                ["test_generation", "test_execution", "Failed regression run"]
+            )
+        if self.review_handler:
+            entry.update(
+                dispatch="review",
+                available=True,
+                schema_version=1,
                 arguments=ReviewArguments.__name__,
                 result=ReviewDraft.__name__,
                 timeout_seconds=self.timeout_seconds,
@@ -120,8 +179,20 @@ SKILLS = MappingProxyType(
             role,
             name,
             requires_approval=(role, name) == ("tool", "rename_session") or name in WRITES,
+            analysis_handler=suites.preview
+            if name in getattr(module, "PREVIEWS", {})
+            else change_review.review
+            if name in getattr(module, "CHANGES", {})
+            else web_graph.analyze
+            if name in getattr(module, "ANALYSIS", {})
+            else None,
+            job_handler=suites.submit
+            if name in getattr(module, "JOBS", {})
+            else browser.submit
+            if name == getattr(module, "JOB", None)
+            else None,
             read_handler=READ_HANDLERS.get(name) if role == "git" else None,
-            handler=domains.answer
+            review_handler=domains.answer
             if role in domains.SPECIALISTS and name == module.SKILL
             else None,
         )
@@ -145,3 +216,27 @@ def skill_schemas():
 
 def catalog_skills():
     return [SKILLS[key].describe() for key in sorted(SKILLS)]
+
+
+def unavailable_skills(role):
+    """Discovery only. Neither grant validation nor dispatch reads these declarations."""
+    entries = {}
+    for dispatch, dependencies, names in getattr(SYSTEM[role], "UNAVAILABLE", ()):
+        if dispatch not in ("analysis", "job") or not dependencies:
+            raise ValueError("Invalid skill declaration")
+        for name in names:
+            if (role, name) in SKILLS or name in entries:
+                raise ValueError("Duplicate skill declaration")
+            entries[name] = {
+                "role": role,
+                "name": name,
+                "schema_version": 1,
+                "dispatch": dispatch,
+                "effect": "execute" if dispatch == "job" else "read",
+                "dependencies": list(dependencies),
+                "available": False,
+                "max_attempts": 0,
+                "max_searches": 0,
+                "timeout_seconds": 0,
+            }
+    return list(entries.values())

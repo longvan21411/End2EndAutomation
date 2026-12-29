@@ -6,11 +6,13 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from langchain_core.messages import AIMessage
+from langgraph.checkpoint.postgres import PostgresSaver
 from pydantic import ValidationError
 
 from app import app
 from services.ai_agent.agents import domains, execution, registry
 from services.ai_agent.agents.contracts import AgentInput, AgentOutput, ReadBatch
+from services.ai_agent.agents.system import planner
 from services.ai_agent.run_scheduled import run_due
 from services.ai_agent.schemas import ChatRequest
 from services.ai_agent.storage import agent_versions, chat
@@ -31,6 +33,37 @@ CASES = {
 
 
 class Routing(unittest.TestCase):
+    def test_web_review_precedence(self):
+        for message, role in [
+            ("React hooks", "react_express"),
+            ("JSX attributes", "react_express"),
+            ("TSX props", "react_express"),
+            ("Express.js middleware", "react_express"),
+            ("Review React/Express", "react_express"),
+            ("Explain Node.js streams", "react_express"),
+            ("NODEJS and Git", "react_express"),
+            ("Node JS event loop", "react_express"),
+            ("Git for Node.js", "git"),
+            ("GitLab CI Node.js build", "cicd"),
+            ("React build in GitLab CI", "react_express"),
+            ("GitLab CI for React", "cicd"),
+            ("Git rebase of TSX changes", "git"),
+            ("Express middleware in a CI/CD pipeline", "react_express"),
+            ("/git status React", "git"),
+        ]:
+            with self.subTest(message=message):
+                payload = ChatRequest(session_id=uuid4(), message=message, use_documents=False)
+                self.assertEqual(
+                    planner.route(payload, [], registry.GENERAL),
+                    {"plan": "specialist", "specialist": role},
+                )
+
+    def test_node_requires_explicit_intent_and_grant(self):
+        for message in ("tree node", "node 20", "cluster nodes", "myNode.js", "node.json"):
+            self.assertIsNone(domains.select(message, registry.GENERAL))
+        for profile in (registry.CFW, registry.ORIGINAL_GENERAL):
+            self.assertIsNone(domains.select("Node.js", profile))
+
     def test_permissions(self):
         self.assertEqual(set(CASES), set(domains.SPECIALISTS))
         for role, prompt in CASES.items():
@@ -85,6 +118,108 @@ class SkillDispatch(unittest.TestCase):
             workflow_id="workflow",
             request_id="request",
         )
+
+    def test_shared_review_contract(self):
+        for role, skill in [("react_express", "web_review"), ("cicd", "pipeline_review")]:
+            with self.subTest(role=role):
+                self.invoke.reset_mock()
+                payload = self.payload.model_copy(update={"message": CASES[role]})
+                result = self.dispatch(role, skill, payload=payload)
+                self.assertEqual(result.status, "success")
+                context = result.invocation
+                self.assertEqual((context.role, context.skill), (role, skill))
+                self.assertEqual(
+                    context.configuration_version, registry.GENERAL.configuration_version
+                )
+                self.assertEqual(result.data.answer, "Reviewed")
+                self.invoke.assert_called_once()
+                self.assertEqual(self.invoke.call_args.kwargs["allowed"], set())
+                self.lookup.assert_not_called()
+                with self.assertRaises(ValidationError):
+                    AgentOutput(
+                        step=role, updates={"evidence": [], "searches_left": 3, "approved": True}
+                    )
+
+    def test_web_review_denials_and_exhaustion(self):
+        role, skill = "react_express", "web_review"
+        payload = self.payload.model_copy(update={"message": CASES[role]})
+        for profile in (registry.CFW, registry.ORIGINAL_GENERAL):
+            with self.subTest(profile=profile.name):
+                self.assertNotIn("specialist", planner.route(payload, [], profile))
+                with self.assertRaises(PermissionError):
+                    self.dispatch(role, skill, agent=profile, payload=payload)
+        with patch.object(execution, "monotonic", side_effect=[0, 121, 121]):
+            self.assertEqual(self.dispatch(role, skill, payload=payload).status, "timed_out")
+        required = payload.model_copy(update={"use_documents": True})
+        self.assertEqual(
+            self.dispatch(role, skill, payload=required, searches=0).status, "timed_out"
+        )
+        self.lookup.assert_not_called()
+        result = self.dispatch(role, skill, payload=required)
+        self.assertEqual(result.status, "success")
+        self.assertIn("sufficient evidence", result.data.answer)
+        self.assertIsNone(result.data.usage)
+        self.assertGreater(self.lookup.call_count, 0)
+        self.invoke.assert_not_called()
+
+    def test_web_skill_catalog_and_dispatch_boundary(self):
+        role = "react_express"
+        catalog = registry.catalog({})
+        system = next(s for s in catalog["system"] if s["id"] == role)
+        self.assertEqual(system["name"], "React/Node.js")
+        self.assertEqual(
+            system["skills"],
+            [
+                "api_contract_review",
+                "architecture_review",
+                "browser_debug",
+                "code_review",
+                "database_query_review",
+                "dependency_analysis",
+                "express_middleware_review",
+                "express_route_analysis",
+                "node_async_analysis",
+                "node_memory_analysis",
+                "node_runtime_analysis",
+                "patch_generation",
+                "patch_verification",
+                "react_component_analysis",
+                "react_error_handling",
+                "react_hooks_review",
+                "react_performance",
+                "react_render_debug",
+                "react_state_analysis",
+                "react_ui_review",
+                "test_execution",
+                "test_generation",
+                "typescript_analysis",
+                "web_review",
+            ],
+        )
+        for item in catalog["skills"]:
+            if item["role"] == role and item["name"] != "web_review":
+                self.assertEqual(
+                    item["dispatch"],
+                    "job"
+                    if item["name"] in ("browser_debug", "test_execution", "patch_verification")
+                    else "analysis",
+                )
+                self.assertFalse(registry.GENERAL.can(role, item["name"]))
+                with self.assertRaises(PermissionError):
+                    self.dispatch(role, item["name"])
+        (review,) = [
+            s for s in catalog["skills"] if s["role"] == role and s["name"] == "web_review"
+        ]
+        self.assertEqual((review["dispatch"], review["schema_version"]), ("review", 1))
+        self.assertEqual((review["effect"], review["available"]), ("read", True))
+        self.assertEqual((review["max_attempts"], review["max_searches"]), (3, 3))
+        for key in ("arguments", "result"):
+            self.assertIn(review[key], catalog["skill_schemas"])
+        self.assertEqual(system["unavailable_skills"], [])
+        with self.assertRaises(PermissionError):
+            self.dispatch(role, "unknown_skill")
+        self.invoke.assert_not_called()
+        self.lookup.assert_not_called()
 
     def test_catalog_and_pinned_grants(self):
         for profile, version in [
@@ -263,6 +398,112 @@ class Integration(unittest.TestCase):
         self.assertEqual(current["executions"] - before["executions"], 1)
         self.assertEqual(current["attempts"] - (before["attempts"] or 0), 2)
         self.assertEqual(current["tokens"] - (before["tokens"] or 0), 10)
+
+    def test_web_retry_monitor(self):
+        url = BASE + "/sessions"
+        sid = self.client.post(url, headers=ALICE, json={}).json["session_id"]
+        self.addCleanup(self.client.delete, url + "/" + sid, headers=ALICE)
+        headers = {**ALICE, "Idempotency-Key": str(uuid4())}
+        body = {"session_id": sid, "message": CASES["react_express"], "use_documents": False}
+        invoke = self.factory.return_value.invoke
+        invoke.side_effect = [TimeoutError(), AIMessage(content="Reviewed", usage_metadata=USAGE)]
+        failed = self.client.post(BASE + "/chat", headers=headers, json=body)
+        self.assertEqual(failed.status_code, 504, failed.text)
+        self.assertEqual(failed.json["error"]["code"], "bmf_timeout")
+        wid = failed.json["error"]["workflow_id"]
+        reply = self.client.post(BASE + "/chat", headers=headers, json=body)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json["workflow_id"], wid)
+        self.assertEqual(invoke.call_count, 2)
+        response = self.client.post(
+            BASE + "/react-node/monitor", headers=ALICE, json={"view": "trace", "workflow_id": wid}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(
+            [(r["attempt"], r["result"]) for r in response.json["items"]],
+            [("2", "ok"), ("1", "timeout")],
+        )
+        self.assertNotIn(body["message"], response.text)
+
+    def test_pinned_web_review_replay(self):
+        url = BASE + "/sessions"
+        session = self.client.post(url, headers=ALICE, json={}).json
+        sid = session["session_id"]
+        self.addCleanup(self.client.delete, url + "/" + sid, headers=ALICE)
+        self.assertEqual(session["configuration_version"], registry.GENERAL.configuration_version)
+        client = self.factory.return_value
+        client.invoke.return_value = AIMessage(content="Reviewed", usage_metadata=USAGE)
+        prompt = CASES["react_express"]
+        body = {"session_id": sid, "message": prompt, "use_documents": False}
+        headers = {**ALICE, "Idempotency-Key": str(uuid4())}
+        with patch.object(execution, "dispatch", wraps=execution.dispatch) as dispatch:
+            reply = self.client.post(BASE + "/chat", headers=headers, json=body)
+            self.assertEqual(reply.status_code, 200, reply.json)
+            replay = self.client.post(BASE + "/chat", headers=headers, json=body)
+            self.assertEqual(replay.json, reply.json)
+            dispatch.assert_called_once()
+            task, skill, profile = dispatch.call_args.args[:3]
+            self.assertEqual((task.role, skill), ("react_express", "web_review"))
+            self.assertEqual(profile.configuration_version, session["configuration_version"])
+        client.invoke.assert_called_once()
+        client.bind_tools.assert_not_called()
+        messages = self.client.get(url + "/" + sid, headers=ALICE).json["items"]
+        self.assertEqual([m["content"] for m in messages], [prompt, "Reviewed"])
+        wid = reply.json["workflow_id"]
+        with connect(app.config["AI_DATABASE"]) as db:
+            checkpoint = PostgresSaver(db).get({"configurable": {"thread_id": wid}})
+        state = checkpoint["channel_values"]
+        self.assertEqual(
+            (state["session_id"], state["plan"], state["specialist"]),
+            (sid, "specialist", "react_express"),
+        )
+        self.assertEqual((state["evidence"], state["searches_left"]), ([], 3))
+        detail = self.client.get(BASE + "/tokens/workflows/" + wid, headers=ALICE).json
+        usage = [r for r in detail["rows"] if r["usage_source"] == "provider"]
+        self.assertEqual(
+            [(r["agent_role"], r["total_tokens"]) for r in usage],
+            [("react_express", USAGE["total_tokens"])],
+        )
+
+        def monitor(view, user=ALICE, **options):
+            response = self.client.post(
+                BASE + "/react-node/monitor",
+                headers=user,
+                json={"view": view, "workflow_id": wid, **options},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn(prompt, response.text)
+            return response.json
+
+        for view in ("trace", "logs", "activity", "tokens", "explorer"):
+            (item,) = monitor(view)["items"]
+            self.assertEqual(
+                (item["session_id"], item["skill"], item["attempt"]), (sid, "web_review", "1")
+            )
+            self.assertEqual(item["review"], "ok")
+        self.assertFalse(monitor("logs", levels=["Error"])["items"])
+        self.assertFalse(monitor("trace", BOB)["items"])
+        self.assertFalse(monitor("tokens", BOB)["usage"])
+        self.assertNotEqual(monitor("status")["parser"], "unavailable")
+        monitor("documents")
+        (calls,) = monitor("tokens")["usage"]
+        self.assertEqual((calls["calls"], calls["tokens"]), (1, USAGE["total_tokens"]))
+        with connect(app.config["AI_DATABASE"]) as db:
+            db.execute(
+                """INSERT INTO ai_agent_token_usage(owner_id,workflow_id,step,provider,
+              total_tokens,status,agent_role,usage_source,attempt)
+              SELECT owner_id,workflow_id,'react_express','BMF',n,'error',
+              'react_express','provider',2
+              FROM ai_workflows CROSS JOIN (VALUES (7),(NULL)) t(n) WHERE workflow_id=%s""",
+                (wid,),
+            )
+        (calls,) = monitor("tokens")["usage"]
+        self.assertEqual(
+            (calls["calls"], calls["tokens"], calls["missing"], calls["errors"]),
+            (3, USAGE["total_tokens"] + 7, 1, 2),
+        )
+        detail = self.client.get(BASE + "/tokens/workflows/" + wid, headers=ALICE).json
+        self.assertEqual(sum(r["total_tokens"] or 0 for r in detail["rows"]), calls["tokens"])
 
     def test_all_domains(self):
         session = self.client.post(BASE + "/sessions", headers=ALICE, json={}).json

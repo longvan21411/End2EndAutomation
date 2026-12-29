@@ -1,5 +1,7 @@
 # AI implementation plan
 
+For **UI/UX Agent Phase NN**, see the separate [plan](ui-ux-agent/IMPLEMENTATION_PLAN.md) and [register](ui-ux-agent/IMPLEMENTATION_STATUS.md).
+
 For **React Node Agent Phase NN**, use the separate [React/Node.js Expert plan](react-node-agent/IMPLEMENTATION_PLAN.md) and [register](react-node-agent/IMPLEMENTATION_STATUS.md).
 
 The separate [Git Agent Expert roadmap](git-agent/IMPLEMENTATION_PLAN.md) uses **Git Agent Phase NN** for its 17 phases.

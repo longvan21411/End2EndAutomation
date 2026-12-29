@@ -1,5 +1,7 @@
 # Persistent document search and cited chat
 
+For approved React/Node.js documentation, use the [versioned section import](react-node-agent/KNOWLEDGE.md). Regular uploads retain their existing access rules.
+
 Phase 05 uses PostgreSQL for ownership, extracted text and active revisions, Chroma HTTP for similarity search, and private file storage for originals. Local ONNX Runtime embeds both passages and questions with all-MiniLM-L6-v2. Only cited chat calls BMF. Treat uploads as private data and confirm which excerpts may go to BMF before enabling it.
 
 ## Start locally

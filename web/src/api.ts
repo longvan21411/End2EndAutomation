@@ -97,8 +97,10 @@ export function service(tab: string, expired: () => void) {
         key?: string,
         token?: string,
         onRequestId?: (id: string) => void,
+        workflowId?: string,
     ): Promise<T> {
         const headers = new Headers({ "X-AI-Tab": tab });
+        if (workflowId) headers.set("X-AI-Workflow", workflowId);
         if (token) headers.set("Authorization", "Bearer " + token);
         if (key) headers.set("Idempotency-Key", key);
         const file = data instanceof FormData;

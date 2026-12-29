@@ -559,6 +559,126 @@ test("Agent tokens connects chat to role, exports and stored usage", async ({
     ).toBeVisible();
 });
 
+test("React/Node.js lists registered review and verification skills", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "React/Node.js Agent" })
+        .getByText("View details")
+        .click();
+    const detail = page.locator(".system-detail");
+    await detail.getByRole("button", { name: "Skills", exact: true }).click();
+    const records = detail.locator(".skill-record");
+    await expect(records).toHaveCount(24);
+    await expect(records).toContainText([
+        "api_contract_review",
+        "architecture_review",
+        "browser_debug",
+        "code_review",
+        "database_query_review",
+        "dependency_analysis",
+        "express_middleware_review",
+        "express_route_analysis",
+        "node_async_analysis",
+        "node_memory_analysis",
+        "node_runtime_analysis",
+        "patch_generation",
+        "patch_verification",
+        "react_component_analysis",
+        "react_error_handling",
+        "react_hooks_review",
+        "react_performance",
+        "react_render_debug",
+        "react_state_analysis",
+        "react_ui_review",
+        "test_execution",
+        "test_generation",
+        "typescript_analysis",
+        "web_review",
+    ]);
+    await expect(records.filter({ hasText: "web_review" })).toContainText(
+        "Schema version",
+    );
+    await expect(detail.getByText(/Planned skills/)).toHaveCount(0);
+    await detail
+        .getByLabel("Search registered skills")
+        .fill("patch_verification");
+    await expect(records).toHaveCount(1);
+    await expect(records).toContainText("patch_verification");
+});
+
+test("React expert dashboard restores scoped tabs and clears stale data", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await page.goto("/ai/#react-node=Knowledge&project=general");
+    const detail = page.locator(".system-detail");
+    const pane = detail.locator(".web-expert");
+    await expect(pane.getByLabel("Filter records")).toBeVisible();
+    await detail.getByRole("button", { name: "Evaluations" }).click();
+    await button(page, "Run evaluation").click();
+    await expect(detail).toContainText("300 cases · 0 skipped");
+    await expect(detail).toContainText("60/60");
+    await expect(detail).toContainText("95% CI");
+    const usage = detail.getByRole("button", {
+        name: "Token Usage",
+        exact: true,
+    });
+    await usage.focus();
+    const response = page.waitForResponse(
+        (r) =>
+            r.url().endsWith("/react-node/dashboard") &&
+            r.request().postDataJSON()?.view === "Token Usage",
+    );
+    await usage.press("Enter");
+    const report = await (await response).json();
+    await expect(pane).toContainText(
+        report.total
+            ? report.total + " matching records"
+            : "No matching records.",
+    );
+    await page.reload();
+    await expect(usage).toHaveAttribute("aria-pressed", "true");
+    await page.setViewportSize({ width: 390, height: 820 });
+    await detail.getByLabel("User Agent", { exact: true }).selectOption("cfw");
+    await expect(detail).toContainText("Access unavailable");
+    await expect(pane).toHaveCount(0);
+    await detail
+        .getByLabel("User Agent", { exact: true })
+        .selectOption("general");
+    await expect(pane.getByLabel("Filter records")).toBeVisible();
+    await page.route("**/react-node/dashboard", (route) =>
+        route.fulfill({
+            status: 503,
+            json: { error: { message: "Storage unavailable" } },
+        }),
+    );
+    await pane.getByText("Refresh view").click();
+    await expect(pane.getByRole("alert")).toContainText("Storage unavailable");
+    await page.unroute("**/react-node/dashboard");
+    await pane.getByText("Refresh view").click();
+    await expect(pane.getByLabel("Filter records")).toBeVisible();
+    for (const name of [
+        "Projects",
+        "Dependencies",
+        "Code Analysis",
+        "Browser Debugging",
+        "Test Execution",
+        "Lessons Learned",
+        "Execution History",
+    ]) {
+        await detail.getByRole("button", { name, exact: true }).click();
+        await expect(pane).toHaveAttribute("aria-label", name);
+        await expect(pane).not.toContainText("Loading");
+    }
+    await detail.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(detail).toContainText("Configuration history");
+});
+
 test("agent selection isolates chats and survives refresh", async ({
     page,
 }) => {
@@ -571,7 +691,7 @@ test("agent selection isolates chats and survives refresh", async ({
         "Git",
         "CI/CD",
         ".NET",
-        "React/Express",
+        "React/Node.js",
         "C#",
         "C++",
     ]) {
@@ -1308,4 +1428,154 @@ test("Git committed file in a project chat", async ({ page }) => {
     await button(page, "Data Explorer").click();
     await expect(page.getByText("Database navigator")).toBeVisible();
     await expect(page.getByText(/Project · local · main/)).toHaveCount(0);
+});
+
+test("React monitoring queries each dashboard surface", async ({ page }) => {
+    await login(page, process.env.TEST_ACCESS!);
+    for (const [name, view] of Object.entries({
+        "Agent activity": "activity",
+        "Agent Traceability": "trace",
+        "Agent tokens": "tokens",
+        "System status": "status",
+        Documents: "documents",
+        "Data Explorer": "explorer",
+        "System logs": "logs",
+    })) {
+        await button(page, name).click();
+        const panel = page.locator(".web-monitor").first();
+        const response = page.waitForResponse(
+            (r) =>
+                r.url().endsWith("/react-node/monitor") &&
+                r.request().postDataJSON()?.view === view,
+        );
+        await panel.locator("summary").first().click();
+        const reply = await response;
+        expect(reply.ok()).toBeTruthy();
+        const report = await reply.json();
+        await expect(panel).toContainText(report.total + " records");
+        if (view === "status") await expect(panel).toContainText("tree-sitter");
+    }
+});
+
+test("React log export clears records on revoked access", async ({ page }) => {
+    await login(page, process.env.TEST_ACCESS!);
+    let revoked = false;
+    await page.route("**/react-node/monitor", (route) =>
+        route.fulfill(
+            revoked
+                ? {
+                      status: 403,
+                      json: {
+                          error: {
+                              code: "agent_denied",
+                              message: "Project revoked",
+                          },
+                      },
+                  }
+                : {
+                      json: {
+                          project: "general",
+                          projects: ["general"],
+                          total: 1,
+                          checked_at: new Date().toISOString(),
+                          items: [
+                              {
+                                  skill: "web_review",
+                                  outcome: "partial",
+                                  level: "Information",
+                              },
+                          ],
+                      },
+                  },
+        ),
+    );
+    await button(page, "System logs").click();
+    const panel = page.locator(".web-monitor").first();
+    await panel.locator("summary").first().click();
+    await expect(panel).toContainText("web_review");
+    revoked = true;
+    const files: string[] = [];
+    page.on("download", (d) => files.push(d.suggestedFilename()));
+    await panel.getByText("Export filtered evidence").click();
+    await expect(panel.getByRole("alert")).toContainText("Project revoked");
+    await expect(panel).not.toContainText("web_review");
+    expect(files).toEqual([]);
+});
+
+test("React expert staging requires an explicit decision after inspecting the diff", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await page.route("**/agents/management", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        const profile = json.user.find(
+            (p: { id: string }) => p.id === "general",
+        );
+        profile.effective_skills.react_express.push("patch_verification");
+        profile.effective_skills.git = ["git_stage", "git_file_read"];
+        await route.fulfill({ response, json });
+    });
+    await page.route("**/general/git/repositories*", (route) =>
+        route.fulfill({
+            json: {
+                items: [
+                    {
+                        repository_id: "repo",
+                        name: "sample",
+                        branch: "main",
+                        refs: ["main", "agent/review"],
+                        paths: ["*"],
+                        grants: [],
+                        staging_branches: ["agent/review"],
+                    },
+                ],
+            },
+        }),
+    );
+    await page.route("**/react-node/dashboard", (route) =>
+        route.fulfill({
+            json: {
+                total: 1,
+                items: [
+                    {
+                        run_id: "run",
+                        skill: "patch_verification",
+                        status: "passed",
+                    },
+                ],
+            },
+        }),
+    );
+    await page.route("**/react-node/stage", (route) =>
+        route.fulfill({
+            json: {
+                action_id: "op",
+                digest: "seal",
+                status: "awaiting_approval",
+                request: { branch: "agent/review" },
+                snapshot: { tests: "suite" },
+                patch: {
+                    diff: "+guard",
+                    before: { failed: 5 },
+                    after: { passed: 10 },
+                },
+            },
+        }),
+    );
+    const decisions: unknown[] = [];
+    await page.route("**/react-node/stage/op", (route) => {
+        decisions.push(route.request().postDataJSON());
+        return route.fulfill({ json: { action_id: "op", status: "verified" } });
+    });
+    await page.goto("/ai/#react-node=Test+Execution&project=general");
+    await button(page, "Review staging for agent/review").click();
+    const review = page.getByLabel("Managed patch");
+    await expect(review).toContainText("+guard");
+    await expect(review).toContainText('"passed": 10');
+    expect(decisions).toEqual([]);
+    await button(page, "Approve private staging").click();
+    await expect(review).toContainText("verified");
+    expect(decisions).toEqual([{ choice: "approve", digest: "seal" }]);
+    await expect(button(page, "Approve private staging")).toHaveCount(0);
 });

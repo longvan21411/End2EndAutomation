@@ -1,8 +1,8 @@
 # React/Node.js Expert Agent implementation plan
 
-This roadmap extends the existing React/Express System Agent. Its numbering is independent of [AI](../IMPLEMENTATION_PLAN.md), [Agent Knowledge](../AGENT_KNOWLEDGE.md) and [Git Agent](../git-agent/IMPLEMENTATION_PLAN.md) phases.
+This roadmap extends the React/Node.js System Agent (formerly React/Express). Its numbering is independent of [AI](../IMPLEMENTATION_PLAN.md), [Agent Knowledge](../AGENT_KNOWLEDGE.md) and [Git Agent](../git-agent/IMPLEMENTATION_PLAN.md) phases.
 
-Start with **Implement React Node Agent Phase 01**. Use the [short prompts](MASTER_PROMPT.md), [register](IMPLEMENTATION_STATUS.md), [requirements](REQUIREMENTS.md) and [architecture](ARCHITECTURE.md).
+For the current release blockers see the [release review](RELEASE.md). Use the [short prompts](MASTER_PROMPT.md), [register](IMPLEMENTATION_STATUS.md), [requirements](REQUIREMENTS.md) and [architecture](ARCHITECTURE.md).
 
 | Phase guide | Required outcome |
 |---|---|

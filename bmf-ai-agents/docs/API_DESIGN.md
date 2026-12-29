@@ -1,5 +1,7 @@
 # AI Agent HTTP contract
 
+The [UI/UX API proposal](ui-ux-agent/ARCHITECTURE.md#proposed-api) describes planned routes only.
+
 Prefix `/api/ai-agent`. Phase 02 implements GET /status and POST /infer with [single-identity bearer access](BMF.md). Phase 03 adds [sessions and chat](CHAT.md). Phase 05 adds [document management and search](RAG.md). Phase 07 implements [workflows and approval](WORKFLOWS.md). Phase 08 adds [MCP discovery](MCP.md). Phase 09 adds [multi-agent probe questions](MULTI_AGENT.md) through POST /chat. Phase 10 serves the [web workspace](WEB.md) at /ai/. Renames use the approval workflow. Existing platform endpoints remain unchanged. See [architecture](ARCHITECTURE.md) and [storage](DATA_MODEL.md).
 
 ## Common rules
@@ -22,7 +24,14 @@ The workspace sends an individual bearer token and a random X-AI-Tab header (32 
 | GET /status | No body | Service state and named component states for BMF, PostgreSQL, Chroma and MCP. Distinguish unconfigured, unchecked, available and unavailable. No secrets. |
 | GET /monitor | Individual identity, no parameters | checked_at and checks for postgresql, chroma, documents, minilm and bmf. Each check reports state and nullable ms. Component failures return individual states within HTTP 200. BMF configuration validation makes no inference call. When available, agents.registered and agents.available report system roles and visible assistants. |
 | POST /infer | prompt | answer, model and nullable usage. Stateless. Missing BMF configuration returns 503. |
-| GET /agents | Individual credential | System versions, role-qualified skills, read, index and write effects, approval requirements and authorized [user profiles](AGENT_GROUPS.md) with version and execution limits. Specialist skills reference shared JSON schemas in `skill_schemas` through `arguments` and `result` and report timeout, search and attempt ceilings. Registry entries describe capabilities. See profile skills for grants. Project profiles include `available_sources`, the assigned, permitted scopes with indexed revisions accessible to this account. |
+| GET /agents | Individual credential | System versions, role-qualified skills, read, index and write effects, approval requirements and authorized [user profiles](AGENT_GROUPS.md) with version and execution limits. Specialist skills reference shared JSON schemas in `skill_schemas` through `arguments` and `result` and report timeout, search and attempt ceilings. Review descriptors include `dispatch=review`, `schema_version` and `available`. Each system entry separates discovery-only `unavailable_skills` from assignable skills. These declarations have zero execution limits and cannot be assigned or dispatched. See profile skills for grants. Project profiles include `available_sources`, the assigned, permitted scopes with indexed revisions accessible to this account. |
+| POST /agents/{id}/react-node/profile | Individual subject with web review, Git tree and file grants | [Inspect a project](react-node-agent/PROJECT_PROFILES.md) using a repository UUID, optional ref, expected revision and up to three authorized evidence requests. Returns scoped static findings, timestamps, limitations and the pinned commit. |
+| POST /agents/{id}/react-node/browser_debug | Individual subject with browser, API contract, Git tree and file grants plus approved build | [Queue chat-v1](react-node-agent/BROWSER_DEBUG.md) with repository, SHA, trace ID and operation UUID. Returns 202. |
+| POST /agents/{id}/react-node/browser_debug/{run_id} | Run owner in the project | Request status, cancel or artifact. Evidence requires current access and matching configuration and revision. |
+| POST /agents/{id}/react-node/{review} | Named skill, assigned Git tree, file and diff access | [Change review](react-node-agent/REVIEW_AND_VERIFICATION.md#change-review) via code_review, architecture_review or react_performance. |
+| POST /agents/{id}/react-node/{preview} | Named grants and approved test target | [test_generation](react-node-agent/REVIEW_AND_VERIFICATION.md#test-generation-and-execution) or [patch_generation](react-node-agent/REVIEW_AND_VERIFICATION.md#patch-generation-and-verification) for a confirmed regression. |
+| POST /agents/{id}/react-node/{job} | Authorized project and reviewed digests | Queue test_execution or patch_verification. Returns 202. Append /{run_id} to POST status, cancel or artifact as the owner. |
+| POST /agents/{id}/react-node/{skill} | Individual subject with the requested skill and Git tree and file grants | [Analyze a pinned snapshot](react-node-agent/PROJECT_PROFILES.md#static-analysis-at-a-pinned-revision). Use `typescript_analysis` for syntax or `dependency_analysis` for dependency and consumer edges. The [React](react-node-agent/REACT_ANALYSIS.md) and [Node.js and Express](react-node-agent/NODE_ANALYSIS.md) reports also use this route. [Trace client requests](react-node-agent/API_TRACING.md) with `api_contract_review`. Server joins require `express_route_analysis`. Same request fields as profile. |
 | GET /agents/management | Individual credential | Registry metadata, own usage, per-assistant session_count and latest ten executions per agent. System roles include dependencies, required_skills and project_skills. Each visible profile includes `effective_skills` filtered by selectability, repository permission and the caller’s tool allowlist. Execution still enforces resource access and approvals. Editors receive managed profile fields and revision numbers. |
 | GET /agents/{id}/git/sources | Individual credential, selectable profile with `git_review` | Paginated authorized inventory, first chunk locator, latest review and active index status. General uses permitted personal and repository documents. Project profiles require matching assignments and source permissions. |
 | POST /agents/{id}/git/sources/{document_id}/review | Agent administrator with the same source access | Record `revision`, `topic` from the profile’s `git_topics` and `steward` for a ready revision. Returns 204, 409 on stale or repeated review, 404 for inaccessible documents and 403 for denied profile or administrator access. |
@@ -97,6 +106,8 @@ In chat, use_documents=true requires document evidence. False bypasses retrieval
 
 | Method and path | Request | Success |
 | --- | --- | --- |
+| POST /documents/official | Individual agent administrator with approved publisher, commit, path, hash, version, section and rights | [Import an official section](react-node-agent/KNOWLEDGE.md). Returns document detail and provenance. |
+| POST /documents/{id}/retire | Owning agent administrator, JSON revision | 204 on retirement, 409 on revision conflict. Historical answers remain stored. |
 | POST /documents | Multipart file, PDF, Markdown or plain text | 201 first revision or 200 replacement or duplicate. Identical content returns duplicate=true and the existing source |
 | GET /documents | Pagination | Accessible document summaries |
 | GET /documents/{id} | No body | Document summary including indexing status and safe error if any |
@@ -188,3 +199,13 @@ The [managed operations](WEB.md#managed-local-actions) use the existing individu
 - GET `repositories/{repository_id}/actions` returns up to 25 personal actions and 20 permitted local reviews with up to 20 recent comments each.
 
 Repository saves require each selected write skill in both the profile and deployment target. Writers must be named individually. Even an approver with that skill receives no write access on a read-mode assignment. The dispatcher reloads the profile after recording intent. A changed configuration consumes the action as stale.
+
+[React/Node.js project memory](react-node-agent/PROJECT_MEMORY.md) describes explicit lesson submission, review, withdrawal, rollback and authorized retrieval under the selected User Agent.
+
+The [React/Node.js dashboard](react-node-agent/DASHBOARD.md) exposes paginated, scoped knowledge, job metadata, workflow history and usage.
+
+[React/Node.js monitoring](react-node-agent/MONITORING.md) documents POST /react-node/monitor, optional X-AI-Workflow correlation and current-scope evidence export.
+
+[Private staging](react-node-agent/REVIEW_AND_VERIFICATION.md#private-staging) adds POST `stage` and `stage/{action_id}` under the React/Node.js project routes. The Git repository list exposes eligible staging_branches to authorized approvers.
+
+GET and POST `/api/ai-agent/agents/{id}/react-node/evaluations` require an individual administrator with current web_review access. POST runs the fixed local component suite with an Idempotency-Key. Reusing a consumed key returns 409. GET returns up to ten personal project runs for this suite, newest first, with the latest cases and baseline comparison. [Live release scoring](react-node-agent/RELEASE.md) is offline.

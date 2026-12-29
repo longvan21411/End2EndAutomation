@@ -7,7 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .domains import SPECIALISTS
-from .skills import SKILLS, SYSTEM, catalog_skills, manifest, skill_schemas
+from .skills import SKILLS, SYSTEM, catalog_skills, manifest, skill_schemas, unavailable_skills
 
 GENERAL_ONLY = {"chat_memory", "lessons_learned"}
 CORE = {"planner": ["route"], "reviewer": ["verify"], "response": ["compose"]}
@@ -167,6 +167,7 @@ def catalog(agents):
                 "name": getattr(module, "NAME", "API" if key == "api" else key.title()),
                 "description": module.__doc__,
                 "skills": sorted(module.SKILLS),
+                "unavailable_skills": unavailable_skills(key),
             }
             for key, module in SYSTEM.items()
         ],

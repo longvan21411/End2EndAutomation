@@ -56,7 +56,7 @@ def inventory(db, owner, repo, agent, cursor, limit):
     return db.execute(
         f"""WITH visible AS (
           SELECT {documents.FIELDS} FROM ai_documents
-          WHERE {documents.ACCESS} AND scope=ANY(%s::text[])
+          WHERE {documents.ACCESS} AND source NOT LIKE 'official/%%' AND scope=ANY(%s::text[])
           AND (%s OR document_id=ANY(%s::uuid[]))
         )
         SELECT d.*,r.revision AS reviewed_revision,r.topic,r.steward,r.reviewed_at,
@@ -79,7 +79,7 @@ def review(db, owner, repo, agent, did, payload):
     row = db.execute(
         f"""SELECT revision,status FROM ai_documents WHERE {documents.ACCESS}
         AND scope=ANY(%s::text[]) AND (%s OR document_id=ANY(%s::uuid[]))
-        AND document_id=%s FOR UPDATE""",
+        AND source NOT LIKE 'official/%%' AND document_id=%s FOR UPDATE""",
         (owner, repo, *scope(agent), did),
     ).fetchone()
     if not row:
