@@ -63,7 +63,7 @@ def enqueue(snapshot, skill, operation, scenario, trace_id, initial=None):
 
 def claim(db, skill):
     return db.execute(
-        """UPDATE ai_agent_jobs SET status='running',attempt=1,
+        """UPDATE ai_agent_jobs SET status='running',attempt=1,started_at=clock_timestamp(),
         lease_until=now()+interval '90 seconds',cleanup_pending=true
         WHERE run_id=(SELECT run_id FROM ai_agent_jobs WHERE status='queued'
           AND skill=%s AND deadline>now() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED)

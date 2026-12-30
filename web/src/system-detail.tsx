@@ -1,3 +1,4 @@
+import { UiWorkspace, uiTabs } from "./ui-workspace";
 import { WebExpert, webLink, webTabs } from "./web-expert";
 import { GitMonitor } from "./git-monitor";
 import { GitLabPanel } from "./git-lab";
@@ -39,9 +40,13 @@ export function SystemDetail({
     children,
 }: Props) {
     const web = role.id === "react_express";
-    const linked = webLink().get("react-node") ?? "";
+    const ui = role.id === "ui_ux";
+    const linked = webLink().get(ui ? "ui-ux" : "react-node") ?? "";
     const [tab, setTab] = useState(
-        web && [...webTabs, "Skills", "Permissions"].includes(linked)
+        (ui || web) &&
+            [...(ui ? uiTabs : webTabs), "Skills", "Permissions"].includes(
+                linked,
+            )
             ? linked
             : "Overview",
     );
@@ -49,6 +54,13 @@ export function SystemDetail({
     const profile =
         directory.user.find((a) => a.id === selected) ?? directory.user[0];
     useEffect(() => {
+        if (ui && ![...uiTabs, "Overview"].includes(tab))
+            history.replaceState(
+                null,
+                "",
+                "#" +
+                    new URLSearchParams({ "ui-ux": tab, project: profile.id }),
+            );
         if (web)
             history.replaceState(
                 null,
@@ -59,7 +71,7 @@ export function SystemDetail({
                         project: profile.id,
                     }),
             );
-    }, [web, tab, profile.id]);
+    }, [web, ui, tab, profile.id]);
     const skills = directory.skills.filter((s) => s.role === role.id);
     const granted = profile.skills[role.id] ?? [];
     const effective = profile.effective_skills[role.id] ?? [];
@@ -83,7 +95,7 @@ export function SystemDetail({
                   "Evaluation",
               ]
             : []),
-        ...(web ? webTabs : ["History"]),
+        ...(ui ? uiTabs : web ? webTabs : ["History"]),
     ];
     return (
         <article className="agent-detail system-detail">
@@ -144,6 +156,19 @@ export function SystemDetail({
                     <b>{effective.length}</b>Effective for you
                 </div>
             </div>
+            {ui && [...uiTabs, "Overview"].includes(tab) && (
+                <UiWorkspace
+                    key={[
+                        directory.subject,
+                        profile.id,
+                        profile.version,
+                        tab,
+                    ].join(":")}
+                    api={api}
+                    project={profile.id}
+                    tab={tab}
+                />
+            )}
             {web &&
                 webTabs.includes(tab) &&
                 tab !== "Settings" &&
@@ -390,7 +415,8 @@ export function SystemDetail({
                     ))}
                 </>
             )}
-            {!web &&
+            {!ui &&
+                !web &&
                 (tab === "Knowledge" || tab === "Indexing") &&
                 effective.includes("git_repository_index") && (
                     <GitIndex
@@ -400,7 +426,7 @@ export function SystemDetail({
                         admin={tab === "Indexing" && directory.can_manage}
                     />
                 )}
-            {!web && (tab === "Knowledge" || tab === "Indexing") && (
+            {!ui && !web && (tab === "Knowledge" || tab === "Indexing") && (
                 <GitKnowledge
                     key={profile.id + profile.version}
                     api={api}
@@ -410,7 +436,7 @@ export function SystemDetail({
                     indexing={tab === "Indexing"}
                 />
             )}
-            {(tab === "History" || tab === "Settings") && (
+            {!ui && (tab === "History" || tab === "Settings") && (
                 <>
                     <h3>Configuration history · {profile.name}</h3>
                     {profile.profile && profile.revision !== undefined ? (

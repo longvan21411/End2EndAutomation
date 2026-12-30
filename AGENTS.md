@@ -29,3 +29,7 @@ Route “React Node Agent”, “React/Node.js Agent” and “React/Express Age
 ## UI/UX Agent requests
 
 Route “UI/UX Agent”, “UI UX Agent” and “UI/UX Expert Agent” to the [UI/UX prompts](bmf-ai-agents/docs/ui-ux-agent/MASTER_PROMPT.md) and [register](bmf-ai-agents/docs/ui-ux-agent/IMPLEMENTATION_STATUS.md). Use “Implement UI/UX Agent Phase NN” or an inclusive range. Verify and record each phase before advancing. Stop at the first unresolved gate. “Continue UI/UX Agent implementation” resumes one incomplete phase. Questions, progress, review and verification leave tracked files unchanged. Use separate numbering from AI, Agent Knowledge, Git and React Node phases.
+
+## Requirement Agent requests
+
+Route “Requirement Agent”, “Requirements Agent” and “Requirement Expert Agent” to the [Requirement prompts](bmf-ai-agents/docs/requirement-agent/MASTER_PROMPT.md) and [register](bmf-ai-agents/docs/requirement-agent/IMPLEMENTATION_STATUS.md). Use the independent [phase plan](bmf-ai-agents/docs/requirement-agent/IMPLEMENTATION_PLAN.md) for “Implement Requirement Agent Phase NN” or an inclusive range such as “Implement Requirement Agent Phases 02–05”. Phase 01 is an audit. Verify and record each phase before advancing and stop at the first unresolved gate. “Continue Requirement Agent implementation” resumes the earliest incomplete phase only. Questions, “Show Requirement Agent progress”, review, verification and regression requests leave tracked files unchanged.

@@ -39,6 +39,7 @@ def read(db, owner, subject, agent, config, q, repo_access):
           CASE WHEN o.retired_at IS NOT NULL THEN 'retired'
                WHEN o.publisher IS NOT NULL THEN 'approved' ELSE 'project' END review
           FROM (SELECT {documents.FIELDS} FROM ai_documents WHERE {documents.ACCESS}
+          AND source NOT LIKE 'official/requirements/%%'
           AND scope=ANY(%s::text[]) AND (%s OR document_id=ANY(%s::uuid[]))) d
           LEFT JOIN ai_official_sources o USING(document_id,revision)
           """

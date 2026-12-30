@@ -12,8 +12,9 @@ from ..git.impact import IMPACT, analyze
 from ..git.pull_requests import REQUESTS, pull_request
 from ..git.search import SEARCH, search
 from ..git.write_catalog import WRITES
-from ..runner import browser, suites
-from . import change_review, domains, web_graph
+from ..rag import requirements
+from ..runner import browser, journey, proposals_ui, suites
+from . import change_review, domains, ui_system, web_graph
 from .contracts import ReviewArguments, ReviewDraft
 from .system import api, planner, research, response, reviewer, tool
 
@@ -148,6 +149,170 @@ class Skill:
         if self.name == "patch_generation":
             entry["dependencies"].extend(
                 ["test_generation", "test_execution", "Failed regression run"]
+            )
+        if self.name in proposals_ui.SKILLS:
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                description=proposals_ui.SKILLS[self.name],
+                source="services/ai_agent/runner/proposals_ui.py",
+                dependencies=["ui_review", "Authorized finding", "PostgreSQL"],
+            )
+        if self.name == "ui_visual_regression":
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                description="Compare images and manage baselines with approver rights.",
+                source="services/ai_agent/runner/visual.py",
+                dependencies=["ui_screenshot_analysis", "Authorized media download", "PostgreSQL"],
+            )
+        if self.name in journey.SKILLS:
+            entry.update(
+                dispatch="job",
+                available=True,
+                schema_version=1,
+                effect="execute",
+                description=journey.SKILLS[self.name],
+                source="services/ai_agent/runner/journey.py",
+                dependencies=["ui_review", "Approved inspection grant", "Chromium"]
+                + ([] if self.name == journey.SKILL else [journey.SKILL]),
+            )
+        if self.name == "ui_responsive_analysis":
+            entry.update(
+                dispatch="job",
+                available=True,
+                schema_version=1,
+                effect="execute",
+                description="Measure responsive layouts across emulated viewport and stress cases.",
+                source="services/ai_agent/runner/responsive.py",
+                dependencies=["ui_review", "Approved inspection grant", "Chromium"],
+            )
+        if self.name == "ui_accessibility_audit":
+            entry.update(
+                dispatch="job",
+                available=True,
+                schema_version=1,
+                effect="execute",
+                description="Audit selected WCAG criteria and record separate manual observations.",
+                source="services/ai_agent/runner/accessibility.py",
+                dependencies=[
+                    "ui_review",
+                    "Approved inspection grant",
+                    "axe-core 4.10.3",
+                    "PostgreSQL",
+                ],
+            )
+        if self.name == "ui_screenshot_analysis":
+            entry.update(
+                dispatch="job",
+                available=True,
+                schema_version=1,
+                effect="execute",
+                description="Analyze a reviewed, masked guest image in an authorized inspection.",
+                source="services/ai_agent/runner/media.py",
+                dependencies=[
+                    "ui_review",
+                    "Approved inspection and media grants",
+                    "Encrypted storage",
+                ],
+            )
+        if self.name in ui_system.SKILLS:
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                description=ui_system.SKILLS[self.name],
+                source="services/ai_agent/agents/ui_system.py",
+                dependencies=["ui_review", "git_repository_tree", "git_file_read", "PostgreSQL"],
+            )
+        if self.name == "requirement_extract":
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                effect="write",
+                description="Extract local, source-linked requirement drafts for human review.",
+                source="services/ai_agent/agents/requirement_extraction.py",
+                dependencies=[
+                    "requirement_review",
+                    "knowledge",
+                    "Approved project source",
+                    "PostgreSQL",
+                ],
+            )
+        if self.name in {"requirement_classify", "requirement_normalize"}:
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                effect="write",
+                description=(
+                    "Classify requirement scope levels and behavior/quality attributes."
+                    if self.name == "requirement_classify"
+                    else "Normalize measurable constraints and boundary operators."
+                ),
+                source="services/ai_agent/agents/requirement_classification.py",
+                dependencies=[
+                    "requirement_review",
+                    "knowledge",
+                    "requirement_extract",
+                    "PostgreSQL",
+                ],
+            )
+        if self.name in {
+            "ambiguity_detection",
+            "completeness_analysis",
+            "duplicate_detection",
+            "testability_analysis",
+        }:
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                effect="write",
+                description=f"Run local {self.name.replace('_', ' ')} on requirement drafts.",
+                source="services/ai_agent/agents/requirement_quality.py",
+                dependencies=[
+                    "requirement_review",
+                    "knowledge",
+                    "requirement_extract",
+                    "PostgreSQL",
+                ],
+            )
+        if self.role == "requirement" and self.name in module.WORKSPACE:
+            entry.update(
+                dispatch="analysis",
+                available=True,
+                schema_version=1,
+                effect="read" if self.name == "requirement_report" else "write",
+                description=f"Run {self.name.replace('_', ' ')} on selected requirement revisions.",
+                source=f"services/ai_agent/agents/{module.WORKSPACE[self.name]}.py",
+                dependencies=[
+                    "requirement_review",
+                    "knowledge",
+                    "requirement_extract",
+                    "PostgreSQL",
+                ],
+            )
+        if self.name in requirements.SKILLS:
+            entry.update(
+                dispatch="retrieval",
+                available=True,
+                schema_version=1,
+                description=requirements.SKILLS[self.name],
+                source="services/ai_agent/rag/requirements.py",
+                dependencies=["knowledge", "Assigned guidance", "PostgreSQL", "MiniLM", "ChromaDB"],
+            )
+        if self.name == "ui_knowledge_search":
+            entry.update(
+                dispatch="retrieval",
+                available=True,
+                schema_version=1,
+                description="Search assigned, reviewed design sections by project and authority.",
+                source="services/ai_agent/rag/design.py",
+                dependencies=["knowledge", "Assigned guidance", "PostgreSQL", "MiniLM", "ChromaDB"],
             )
         if self.review_handler:
             entry.update(

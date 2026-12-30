@@ -15,10 +15,10 @@ for resource in chrome-headless-shell ABOUT LICENSE.headless_shell deb.deps head
     fi
 done
 cp -L "$(command -v node)" "$stage/node"
-cp -r web/node_modules/playwright-core "$stage/runner/node_modules/"
+cp -r web/node_modules/{playwright-core,axe-core} "$stage/runner/node_modules/"
 cp -r web/node_modules/{react,react-dom,scheduler,@typescript} "$stage/runner/node_modules/"
 cp services/ai_agent/runner/suite.cjs "$stage/runner/"
-cp services/ai_agent/runner/{browser.cjs,chat.json} "$stage/runner/"
+cp services/ai_agent/runner/{browser.cjs,chat.json,inspect.cjs,accessibility.cjs,responsive.cjs,journey.cjs} "$stage/runner/"
 cp -L /lib64/ld-linux-x86-64.so.2 "$stage/lib64/"
 for file in "$(command -v node)" "$CHROMIUM_PATH"; do
     libs=$(ldd "$file")

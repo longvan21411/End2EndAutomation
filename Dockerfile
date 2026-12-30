@@ -13,6 +13,9 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Build the pinned Pillow source with PNG, JPEG and font support.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential libjpeg-dev zlib1g-dev libfreetype6-dev && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt .
 # Exclude notebook and development tools from the runtime.
 RUN grep -Ev '^(notebook|nbconvert|ruff)==' requirements.txt > runtime.txt && \
@@ -20,7 +23,7 @@ RUN grep -Ev '^(notebook|nbconvert|ruff)==' requirements.txt > runtime.txt && \
 
 # Final production stage
 FROM python:3.12-slim AS runner
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git libjpeg62-turbo libfreetype6 zlib1g && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 

@@ -18,4 +18,12 @@ def record(db, agent):
 def create_session(db, owner, title, agent):
     with db.transaction():
         version = record(db, agent)
-        return chat.create(db, owner, title, agent.id, agent.version, version)
+        session = chat.create(db, owner, title, agent.id, agent.version, version)
+        if agent.can("requirement", "requirement_review"):
+            db.execute(
+                """INSERT INTO ai_req_session_profiles(session_id,project,revision)
+                   SELECT %s,project,revision FROM ai_req_profiles
+                   WHERE project=%s ORDER BY revision DESC LIMIT 1""",
+                (session["session_id"], agent.id),
+            )
+        return session

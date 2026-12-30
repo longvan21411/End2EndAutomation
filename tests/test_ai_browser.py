@@ -213,3 +213,83 @@ class Jobs(unittest.TestCase):
         self.target["app"] = "sha256:" + "0" * 64
         app.config["AI_BROWSER_TARGETS"] = json.dumps([self.target])
         self.execute("blocked")
+
+
+@unittest.skipUnless(os.getenv("RUN_BROWSER_JOBS") == "1", "isolated browser runner required")
+class Inspection(unittest.TestCase):
+    command = Jobs.command
+    approve = Jobs.approve
+    url = BASE + "/agents/cfw/ui-ux/inspections"
+
+    def setUp(self):
+        Jobs.setUp(self)
+        self.profile.pop("react_express")
+        self.profile["ui_ux"] = ["ui_review"]
+        app.config["AI_USER_AGENTS"] = json.dumps(self.profiles)
+        self.enterContext(patch.dict(app.config, AI_UI_INSPECTION_GRANTS="[]"))
+        self.payload.pop("trace_id")
+        self.payload["scenario"] = "inspect-v1"
+
+    def grant(self):
+        app.config["AI_UI_INSPECTION_GRANTS"] = json.dumps([{**self.target, "subject": "alice"}])
+
+    def call(self, run="", action="status", code=None, **values):
+        body = (
+            {"action": action} if run else {**self.payload, "operation_id": str(uuid4()), **values}
+        )
+        res = self.client.post(self.url + ("/" + run if run else ""), json=body, headers=ALICE)
+        self.assertEqual(res.status_code, code or (200 if run else 202), res.text[:300])
+        return res.json
+
+    def test_capture(self):
+        from services.ai_agent.runner import inspection
+
+        self.approve("delayed")
+        self.call(code=403)
+        self.grant()
+        self.call(code=400, url="http://localhost:5000")
+        self.call(code=403, revision="a" * 40)
+        key = str(uuid4())
+        run = self.call(operation_id=key)["run_id"]
+        self.assertEqual(self.call(operation_id=key)["run_id"], run)
+        self.assertEqual(str(inspection.work(self.db, app.config)), run)
+        self.assertIsNone(inspection.work(self.db, app.config))
+        data = self.call(run, "artifact")
+        self.assertFalse(data["cleanup_pending"])
+        self.assertEqual(data["status"], "passed", data)
+        self.assertEqual(data["artifact"]["build"], self.target["app"])
+        self.assertEqual(data["artifact"]["elements"][0]["name"], "Message")
+        self.assertTrue(data["artifact"]["request_id"])
+        app.config["AI_UI_INSPECTION_GRANTS"] = "[]"
+        self.call(run, "artifact", 403)
+        self.approve("hidden")
+        self.grant()
+        run = self.call()["run_id"]
+        inspection.work(self.db, app.config)
+        data = self.call(run, "artifact")
+        self.assertEqual(data["status"], "failed", data)
+        self.assertIn("hidden", str(data))
+        self.assertNotIn("Private", str(data))
+
+    def test_recovery(self):
+        from services.ai_agent.runner import inspection
+
+        self.approve("offlist")
+        self.grant()
+        run = self.call()["run_id"]
+        self.assertEqual(self.call(run, "cancel")["status"], "cancelled")
+        run = self.call()["run_id"]
+        broker.claim(self.db, inspection.SKILL)
+        self.db.execute("UPDATE ai_agent_jobs SET lease_until=now() WHERE run_id=%s", (run,))
+        broker.sweep(self.db)
+        self.assertEqual(self.call(run)["status"], "timed_out")
+        for crash in [True, False]:
+            run = self.call()["run_id"]
+            if crash:
+                with patch.object(broker, "execute", side_effect=RuntimeError):
+                    inspection.work(self.db, app.config)
+            else:
+                inspection.work(self.db, app.config)
+            result = self.call(run)
+            self.assertEqual(result["status"], "blocked")
+            self.assertFalse(result["cleanup_pending"])

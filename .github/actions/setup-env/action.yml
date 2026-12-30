@@ -23,6 +23,10 @@ runs:
     - name: 📦 Install and Cache Dependencies
       shell: bash
       run: |
+        if grep -qs '^pillow @ ' "${{ inputs.requirements-file }}"; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libjpeg-dev zlib1g-dev libfreetype6-dev
+        fi
         python -m pip install --upgrade pip
         if [ -f "${{ inputs.requirements-file }}" ]; then
           pip install -r "${{ inputs.requirements-file }}"

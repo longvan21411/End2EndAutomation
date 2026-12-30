@@ -19,6 +19,24 @@ from . import monitoring
 from .agents import (
     change_review,
     registry,
+    requirement_cases,
+    requirement_changes,
+    requirement_clarifications,
+    requirement_classification,
+    requirement_compliance,
+    requirement_conflicts,
+    requirement_extraction,
+    requirement_handoffs,
+    requirement_profile,
+    requirement_quality,
+    requirement_report,
+    requirement_specifications,
+    requirement_stories,
+    requirement_traceability,
+    requirement_workspace,
+    ui_monitor,
+    ui_profile,
+    ui_system,
     web_dashboard,
     web_evaluation,
     web_memory,
@@ -31,8 +49,19 @@ from .core.llm import build_client, infer
 from .git import actions, browse, connections, evaluation, indexing, lessons, synchronization
 from .git import monitor as git_metrics
 from .limits import RateLimit
-from .rag import decision, ingest, official, retrieve
-from .runner import browser, staging, suites
+from .rag import decision, design, ingest, official, requirements, retrieve
+from .runner import (
+    accessibility,
+    browser,
+    inspection,
+    media,
+    proposals_ui,
+    staging,
+    suites,
+    ui_memory,
+    ui_workspace,
+    visual,
+)
 from .schemas import (
     ChatRequest,
     DecisionRequest,
@@ -51,8 +80,15 @@ from .storage import (
     management,
     memory,
     meter,
+    requirement_classifications,
+    requirement_drafts,
+    requirement_records,
+    requirement_sources,
     token_report,
     traces,
+)
+from .storage import (
+    requirement_quality as requirement_quality_store,
 )
 from .storage.database import connect
 from .workflows import graph, review, store
@@ -173,7 +209,7 @@ def limits():
         "ai_agent.token_detail",
     }:
         g.ai_access_log = traces.record
-    if request.endpoint != "ai_agent.upload_document":
+    if request.endpoint not in {"ai_agent.upload_document", "ai_agent.upload_requirement_source"}:
         request.max_content_length = 128 * 1024
     if request.method in {"POST", "DELETE", "PUT"} or request.endpoint in {
         "ai_agent.mcp_listing",
@@ -369,7 +405,11 @@ def owned(view=None, *, schema=None):
             owner = g.trace_owner = chat.principal(db, g.ai_subject)
             with meter.collect(db, owner, g.request_id, request.endpoint.split(".")[-1]):
                 return view(db, owner, **kwargs)
-        except AgentDenied:
+        except requirement_profile.Refresh:
+            return error(
+                409, "profile_changed", "Reload the requirement profile or start a new chat."
+            )
+        except (AgentDenied, requirement_profile.Denied):
             return error(
                 403,
                 "agent_denied",
@@ -717,6 +757,15 @@ def filter_references(db, owner, row):
     repo = repository_access()
     row["citations"] = retrieve.visible(db, owner, repo, row["citations"])
     trace = row["retrieval"]
+    pin = trace.get("requirement_profile")
+    if pin:
+        agent = assistants(db).get(pin["project"])
+        if not agent or not agent.can("requirement", "requirement_review"):
+            raise AgentDenied
+        profile = requirement_profile.read(
+            db, rag_options(), owner, g.ai_subject, agent, revision=pin["revision"]
+        )
+        trace["requirement_profile"] = requirement_profile.analysis(profile, pin["terms"])
     source = trace.get("source")
     if source in decision.PERSONAL:
         ids = {str(r["message_id"]) for r in memory.active(db, owner, source)}
@@ -911,6 +960,8 @@ def playground(db, owner, payload):
             (row["workflow_id"],),
         )
         result["failure"] = response[0]["error"]["message"]
+    if isinstance(response, dict) and response.get("retrieval", {}).get("requirement_profile"):
+        result["requirement_profile"] = response["retrieval"]["requirement_profile"]
     if git_read and isinstance(response, dict):
         result["git_references"] = [
             t["result"] for t in response.get("tools_used", []) if t["name"] == git_read.skill
@@ -961,7 +1012,15 @@ def submit_chat(db, owner, payload):
                 400, "invalid_schedule", "Supply an idempotency key and a time within seven days."
             )
         require_specialist(agent, payload, chat.history(db, owner, payload.session_id))
-    row, reply = store.begin(db, owner, payload, key)
+    if agent.can("requirement", "requirement_review"):
+        with db.transaction():
+            row, reply = store.begin(db, owner, payload, key)
+            if row and row["status"] == "running":
+                bind_requirement(
+                    db, owner, agent, payload, row, chat.history(db, owner, payload.session_id)
+                )
+    else:
+        row, reply = store.begin(db, owner, payload, key)
     if row is None:
         return completed(db, owner, payload.session_id, reply, None)
     if row["scheduled_for"] and row["status"] == "running":
@@ -1011,6 +1070,19 @@ def workflow_result(db, row):
     return completed(db, row["owner_id"], row["session_id"], store.response(db, row), wid)
 
 
+def bind_requirement(db, owner, agent, payload, row, history):
+    if not agent.can("requirement", "requirement_review") or payload.action:
+        return
+    plan = planner.route(effective_payload(agent, payload), history, agent)
+    if plan.get("specialist") != "requirement":
+        return
+    profile = requirement_profile.session_policy(
+        db, rag_options(), owner, g.ai_subject, agent, payload.session_id
+    )
+    if profile:
+        row["requirement_profile"] = requirement_profile.binding(profile, payload.message)
+
+
 def advance(db, row, payload=None, *, background=False, playground_agent=None, evidence=None):
     from .tools.registry import permissions
 
@@ -1041,6 +1113,13 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
         raise AgentDenied
     repo = agent.can("research", "repository") and repository_access()
     history = chat.history(db, owner, sid)
+    if "requirement_profile" not in row:
+        try:
+            bind_requirement(db, owner, agent, payload, row, history)
+        except (requirement_profile.Refresh, requirement_profile.Denied):
+            if background:
+                raise AgentDenied from None
+            raise
     if background:
         if not row["scheduled_for"] or item:
             raise AgentDenied
@@ -1058,12 +1137,15 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             raise AgentDenied
         payload = payload.model_copy(update={"use_documents": True})
 
-    def lookup(source, query, *, official_question=None):
+    def lookup(source, query, *, official_question=None, design_question=None):
+        use_design = (
+            design_question and source in ("documents", "knowledge") and design.permitted(agent)
+        )
         if source != "documents" and source not in agent.sources:
             return []
         if source == "documents" and "knowledge" not in agent.sources:
             source = "repository"
-        if agent.id != "general" and not agent.documents:
+        if agent.id != "general" and not agent.documents and not use_design:
             return []
         if source in decision.PERSONAL:
             return memory.recall(db, rag_options(), owner, source, query, payload.top_k)
@@ -1081,7 +1163,11 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             source,
             documents=None if agent.id == "general" else set(agent.documents),
             official_question=official_question if source != "repository" else None,
+            design_agent=agent if use_design else None,
+            design_question=design_question,
         )
+        if use_design and not playground_agent and assistants(db).get(agent.id) != agent:
+            raise AgentDenied
         if evidence is not None:
             for match in matches:
                 ref = match["citation"]
@@ -1268,6 +1354,174 @@ def repository_access():
     return g.ai_subject in rag_options().readers
 
 
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/profiles")
+@ai_agent_bp.post(
+    f"/agents/<identifier>/ui-ux/design-system/<any({','.join(ui_system.SKILLS)}):skill>"
+)
+@owned(schema=ui_profile.Request)
+def inspect_design(db, owner, identifier, payload, skill=None):
+    agent = repository_profile(db, identifier)
+    try:
+        if skill:
+            return ui_system.inspect(
+                db,
+                owner,
+                g.ai_subject,
+                agent,
+                payload,
+                current_app.config,
+                skill,
+                rag_options().version,
+            )
+        result, _, _ = ui_profile.profile(
+            db, owner, g.ai_subject, agent, payload, current_app.config
+        )
+        return result
+    except browse.Stale:
+        return error(409, "git_stale", "The repository revision changed.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Design inspection timed out.", True)
+
+
+@ai_agent_bp.put("/agents/<identifier>/requirements/profile")
+@owned(schema=requirement_profile.Change)
+def save_requirement_profile(db, owner, identifier, payload):
+    agent = assistants(db).get(identifier)
+    if (
+        not agent_admin()
+        or not agent
+        or identifier == "general"
+        or not agent.can("requirement", "requirement_review")
+    ):
+        raise AgentDenied
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply an idempotency key.")
+    users = configured_users(current_app.config["AI_AGENT_TOKEN"] or "")
+    members = payload.policy.stakeholders
+    if g.ai_subject not in members or any(
+        s not in users or (agent.subjects is not None and s not in agent.subjects) for s in members
+    ):
+        return error(400, "invalid_request", "Check project stakeholder assignments.")
+    with db.transaction():
+        # Serialize the grant check with managed User Agent edits.
+        db.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("profile:" + identifier,)
+        )
+        if assistants(db).get(identifier) != agent:
+            raise AgentDenied
+        return requirement_profile.save(db, rag_options(), owner, g.ai_subject, agent, payload, key)
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/profile")
+@ai_agent_bp.get("/agents/<identifier>/requirements/profile/<int:revision>")
+@owned
+def get_requirement_profile(db, owner, identifier, revision=None, **kwargs):
+    if revision is not None and not 1 <= revision <= 2147483647:
+        raise AgentDenied
+    profile = requirement_profile.read(
+        db, rag_options(), owner, g.ai_subject, assistants(db).get(identifier), revision=revision
+    )
+    return serialize(profile) if profile else {"revision": 0}
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/profile/resolve")
+@owned(schema=requirement_profile.Resolve)
+def resolve_requirement_terms(db, owner, identifier, payload):
+    profile = requirement_profile.read(
+        db,
+        rag_options(),
+        owner,
+        g.ai_subject,
+        assistants(db).get(identifier),
+        expected=payload.profile_revision,
+    )
+    return requirement_profile.analysis(profile, payload.terms)
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/knowledge")
+@owned(schema=requirements.Reference)
+def import_requirement(db, owner, identifier, payload):
+    agent = assistants(db).get(identifier)
+    if not agent_admin() or not requirements.permitted(agent, requirements.SEARCH):
+        raise AgentDenied
+    source, metadata = payload.publication(identifier)
+    row, code = documents.index(
+        db,
+        rag_options(),
+        owner,
+        source,
+        payload.markdown.encode(),
+        publication=metadata,
+        expected_revision=payload.expected_revision,
+    )
+    if assistants(db).get(identifier) != agent:
+        raise AgentDenied
+    return serialize(row), code
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/knowledge/<any(search,summary):action>")
+@owned(schema=requirements.Query)
+def requirement_knowledge(db, owner, identifier, action, payload):
+    agent = assistants(db).get(identifier)
+    skill = requirements.SEARCH if action == "search" else requirements.SUMMARY
+    if not requirements.permitted(agent, skill):
+        raise AgentDenied
+    options = rag_options()
+    expected = payload.profile_revision or 0
+    profile = requirement_profile.read(db, options, owner, g.ai_subject, agent, expected=expected)
+    hits = requirements.search(
+        db, options, owner, agent, payload, profile["policy"] if profile else None
+    )
+    if assistants(db).get(identifier) != agent:
+        raise AgentDenied
+    result = {"notice": None if hits else retrieve.MISSING, "request_id": g.request_id}
+    requirement_profile.read(db, options, owner, g.ai_subject, agent, expected=expected)
+    if profile:
+        result["requirement_profile"] = requirement_profile.identity(profile)
+        result["precedence"] = profile["policy"]["precedence"]
+    if action == "summary":
+        result.update(summary=requirements.summary(hits), citations=[h["citation"] for h in hits])
+    else:
+        result.update(matches=hits)
+    return result
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/knowledge")
+@owned(schema=design.Section)
+def import_design(db, owner, identifier, payload):
+    if not agent_admin() or not design.permitted(assistants(db).get(identifier)):
+        raise AgentDenied
+    source, metadata = payload.publication(identifier)
+    row, code = documents.index(
+        db, rag_options(), owner, source, payload.markdown.encode(), publication=metadata
+    )
+    return serialize(documents.with_preview(db, row)), code
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/knowledge/search")
+@owned(schema=design.Search)
+def search_design(db, owner, identifier, payload):
+    agent = assistants(db).get(identifier)
+    if not design.permitted(agent):
+        raise AgentDenied
+    result = retrieve.search(
+        db,
+        rag_options(),
+        owner,
+        False,
+        payload.query,
+        payload.top_k,
+        design_agent=agent,
+        namespace=payload.namespace,
+    )
+    if assistants(db).get(identifier) != agent:
+        raise AgentDenied
+    return {"matches": list(result), "notice": result.notice, "evidence": result.evidence}
+
+
 @ai_agent_bp.post("/documents/official")
 @owned(schema=official.Publication)
 def import_official(db, owner, payload):
@@ -1289,16 +1543,14 @@ def retire_official(db, owner, did, payload):
     return "", 204
 
 
-@ai_agent_bp.post("/documents")
-@owned
-def upload_document(db, owner):
+def read_upload(*, project_source=False):
     if request.mimetype != "multipart/form-data":
         return error(415, "unsupported_media_type", "Send a multipart file.")
     request.max_form_parts = 4
     request.max_content_length = ingest.MAX_BYTES + 65536
     try:
         if (
-            request.form
+            (request.form and not project_source)
             or list(request.files) != ["file"]
             or len(request.files.getlist("file")) != 1
         ):
@@ -1313,13 +1565,388 @@ def upload_document(db, owner):
             or "\\" in source
         ):
             raise ingest.InvalidDocument
-        if not source.lower().endswith((".md", ".txt", ".pdf")):
+        if project_source and not source.lower().endswith(requirement_sources.FORMATS):
+            return error(
+                415, "unsupported_media_type", "Use TXT, Markdown, PDF, DOCX, XLSX or JSON."
+            )
+        if not project_source and not source.lower().endswith((".md", ".txt", ".pdf")):
             return error(415, "unsupported_media_type", "Use PDF, Markdown or text.")
         data = upload.read(ingest.MAX_BYTES + 1)
     except RequestEntityTooLarge:
         return error(413, "too_large", "Maximum file size is 20 MiB.")
     if len(data) > ingest.MAX_BYTES:
         return error(413, "too_large", "Maximum file size is 20 MiB.")
+    return source, data
+
+
+def requirement_access(db, owner, identifier, expected, *, extract=False, skills=()):
+    agent = assistants(db).get(identifier)
+    if (
+        not agent
+        or not agent.can("requirement", "requirement_review")
+        or not agent.can("research", "knowledge")
+        or (extract and not agent.can("requirement", requirement_extraction.SKILL))
+        or any(not agent.can("requirement", skill) for skill in skills)
+    ):
+        raise AgentDenied
+    profile = requirement_profile.read(
+        db, rag_options(), owner, g.ai_subject, agent, expected=expected
+    )
+    return agent, profile
+
+
+def source_access(db, owner, identifier, expected=None):
+    return requirement_access(db, owner, identifier, expected)[0]
+
+
+def draft_access(db, owner, identifier, expected=None):
+    return requirement_access(db, owner, identifier, expected, extract=True)[1]
+
+
+def write_drafts(db, owner, identifier, target, payload):
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply an idempotency key.")
+
+    def authorize():
+        for prefix in ("profile:", "requirement:"):
+            db.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))",
+                (prefix + identifier,),
+            )
+        profile = draft_access(db, owner, identifier, payload.profile_revision)
+        if profile and isinstance(payload, requirement_extraction.Edit):
+            policy = profile["policy"]
+            if (
+                policy["decision_owner"] != g.ai_subject
+                and policy["stakeholders"][g.ai_subject]["role"] not in policy["review_roles"]
+            ):
+                raise AgentDenied
+        return profile
+
+    try:
+        return requirement_drafts.write(
+            db, (owner, identifier), target, payload, key, g.request_id, authorize
+        )
+    except requirement_drafts.Interrupted:
+        body, code = error(503, "extraction_interrupted", "Retry the same source batch.", True)
+        return {**body, "status": "failed"}, code
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/sources/<uuid:did>/extract")
+@owned(schema=requirement_extraction.Batch)
+def extract_requirements(db, owner, identifier, did, payload):
+    return write_drafts(db, owner, identifier, did, payload)
+
+
+@ai_agent_bp.put("/agents/<identifier>/requirements/drafts/<uuid:rid>")
+@owned(schema=requirement_extraction.Edit)
+def edit_requirement(db, owner, identifier, rid, payload):
+    return write_drafts(db, owner, identifier, rid, payload)
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/drafts", defaults={"review": False})
+@ai_agent_bp.get("/agents/<identifier>/requirements/review-queue", defaults={"review": True})
+@owned
+def list_requirement_drafts(db, owner, identifier, review, cursor, limit):
+    profile = draft_access(db, owner, identifier)
+    rows = requirement_drafts.listing(
+        db, (owner, identifier), cursor, limit + 1, review, profile["revision"] if profile else None
+    )
+    draft_access(db, owner, identifier, profile["revision"] if profile else 0)
+    return collection(rows, limit, "requirement_id")
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/drafts/<uuid:rid>")
+@ai_agent_bp.get("/agents/<identifier>/requirements/drafts/<uuid:rid>/<int:revision>")
+@owned
+def get_requirement_draft(db, owner, identifier, rid, revision=None, **kwargs):
+    profile = draft_access(db, owner, identifier)
+    if revision is not None and not 1 <= revision <= 2147483647:
+        raise documents.MissingDocument
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    row = requirement_drafts.detail(
+        db, (owner, identifier), rid, revision, profile["revision"] if profile else None
+    )
+    draft_access(db, owner, identifier, profile["revision"] if profile else 0)
+    return serialize(row)
+
+
+def _classification_write(db, owner, identifier, rid, payload, skills, fn):
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply an idempotency key.")
+
+    def authorize():
+        for prefix in ("profile:", "requirement:"):
+            db.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))",
+                (prefix + identifier,),
+            )
+        profile = requirement_access(
+            db, owner, identifier, payload.profile_revision, extract=True, skills=skills
+        )[1]
+        if profile and isinstance(payload, requirement_classification.OverrideRequest):
+            policy = profile["policy"]
+            if (
+                policy["decision_owner"] != g.ai_subject
+                and policy["stakeholders"][g.ai_subject]["role"] not in policy["review_roles"]
+            ):
+                raise AgentDenied
+        return profile
+
+    return fn(authorize)
+
+
+@ai_agent_bp.post(
+    "/agents/<identifier>/requirements/drafts/<uuid:rid>/<any(classify,normalize):action>"
+)
+@owned(schema=requirement_classification.ActionRequest)
+def classify_or_normalize_requirement(db, owner, identifier, rid, action, payload):
+    skill = (
+        requirement_classification.CLASSIFY_SKILL
+        if action == "classify"
+        else requirement_classification.NORMALIZE_SKILL
+    )
+    return _classification_write(
+        db,
+        owner,
+        identifier,
+        rid,
+        payload,
+        (skill,),
+        lambda auth: requirement_classifications.run_action(
+            db,
+            (owner, identifier),
+            rid,
+            action,
+            payload,
+            request.headers["Idempotency-Key"],
+            g.request_id,
+            auth,
+        ),
+    )
+
+
+@ai_agent_bp.put("/agents/<identifier>/requirements/drafts/<uuid:rid>/classification")
+@owned(schema=requirement_classification.OverrideRequest)
+def override_requirement_classification(db, owner, identifier, rid, payload):
+    skills = []
+    if payload.levels is not None or payload.attributes is not None:
+        skills.append(requirement_classification.CLASSIFY_SKILL)
+    if payload.constraints is not None:
+        skills.append(requirement_classification.NORMALIZE_SKILL)
+    return _classification_write(
+        db,
+        owner,
+        identifier,
+        rid,
+        payload,
+        tuple(skills),
+        lambda auth: requirement_classifications.override(
+            db,
+            (owner, identifier),
+            rid,
+            payload,
+            request.headers["Idempotency-Key"],
+            g.request_id,
+            auth,
+        ),
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/drafts/<uuid:rid>/classification")
+@ai_agent_bp.get(
+    "/agents/<identifier>/requirements/drafts/<uuid:rid>/classification/<int:revision>"
+)
+@owned
+def get_requirement_classification(db, owner, identifier, rid, revision=None, **kwargs):
+    profile = draft_access(db, owner, identifier)
+    if revision is not None and not 1 <= revision <= 2147483647:
+        raise documents.MissingDocument
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    row = requirement_classifications.detail(
+        db, (owner, identifier), rid, revision, profile["revision"] if profile else None
+    )
+    draft_access(db, owner, identifier, profile["revision"] if profile else 0)
+    return serialize(row)
+
+
+def _quality_write(db, owner, identifier, payload, skills, fn):
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply an idempotency key.")
+
+    def authorize(required=skills):
+        for prefix in ("profile:", "requirement:"):
+            db.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))",
+                (prefix + identifier,),
+            )
+        profile = requirement_access(
+            db, owner, identifier, payload.profile_revision, extract=True, skills=required
+        )[1]
+        if profile and isinstance(payload, requirement_quality.DismissRequest):
+            policy = profile["policy"]
+            if (
+                policy["decision_owner"] != g.ai_subject
+                and policy["stakeholders"][g.ai_subject]["role"] not in policy["review_roles"]
+            ):
+                raise AgentDenied
+        return profile
+
+    return fn(authorize)
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/drafts/<uuid:rid>/quality")
+@owned(schema=requirement_quality.AnalyzeRequest)
+def analyze_requirement_quality(db, owner, identifier, rid, payload):
+    if payload.checks is not None:
+        invalid = [c for c in payload.checks if c not in requirement_quality.SKILLS]
+        if invalid:
+            return error(400, "invalid_request", "Unsupported quality check.")
+        checks = tuple(dict.fromkeys(payload.checks))
+    else:
+        checks = tuple(sorted(requirement_quality.SKILLS))
+    return _quality_write(
+        db,
+        owner,
+        identifier,
+        payload,
+        checks,
+        lambda auth: requirement_quality_store.analyze(
+            db,
+            (owner, identifier),
+            rid,
+            checks,
+            payload,
+            request.headers["Idempotency-Key"],
+            g.request_id,
+            auth,
+        ),
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/drafts/<uuid:rid>/findings")
+@ai_agent_bp.get("/agents/<identifier>/requirements/drafts/<uuid:rid>/findings/<int:revision>")
+@owned
+def get_requirement_findings(db, owner, identifier, rid, revision=None, **kwargs):
+    profile = draft_access(db, owner, identifier)
+    if revision is not None and not 1 <= revision <= 2147483647:
+        raise documents.MissingDocument
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    row = requirement_quality_store.listing(
+        db, (owner, identifier), rid, revision, profile["revision"] if profile else None
+    )
+    draft_access(db, owner, identifier, profile["revision"] if profile else 0)
+    return serialize(row)
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/drafts/<uuid:rid>/findings/<uuid:fid>/dismiss")
+@owned(schema=requirement_quality.DismissRequest)
+def dismiss_requirement_finding(db, owner, identifier, rid, fid, payload):
+    return _quality_write(
+        db,
+        owner,
+        identifier,
+        payload,
+        (),
+        lambda auth: requirement_quality_store.dismiss(
+            db,
+            (owner, identifier),
+            rid,
+            fid,
+            payload,
+            request.headers["Idempotency-Key"],
+            g.request_id,
+            auth,
+        ),
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/sources")
+@owned
+def upload_requirement_source(db, owner, identifier):
+    agent = source_access(db, owner, identifier)
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply an idempotency key.")
+    source, data = read_upload(project_source=True)
+    if not isinstance(source, str):
+        return source, data
+    try:
+        if any(len(request.form.getlist(k)) != 1 for k in request.form):
+            raise ValueError
+        meta = requirement_sources.Upload.model_validate(request.form.to_dict())
+    except ValueError:
+        return error(400, "invalid_request", "Check approval and revision fields.")
+    expected = int(meta.profile_revision)
+    source_access(db, owner, identifier, expected)
+
+    def authorize():
+        for prefix in ("profile:", "requirement:"):
+            db.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))",
+                (prefix + identifier,),
+            )
+        if source_access(db, owner, identifier, expected) != agent:
+            raise AgentDenied
+
+    try:
+        row, code = requirement_sources.publish(
+            db, rag_options(), owner, identifier, source, data, meta, key, authorize
+        )
+    except requirement_sources.Failed as exc:
+        body, status = error(
+            422, "source_unreadable", "Invalid, protected, unsupported or unreadable source."
+        )
+        return {**body, "status": "failed", "gaps": exc.gaps}, status
+    except (OSError, ingest.Unavailable):
+        body, status = error(
+            503, "source_unavailable", "Source processing failed. Retry the upload.", True
+        )
+        return {**body, "status": "failed"}, status
+    return serialize(row), code
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/sources")
+@owned
+def list_requirement_sources(db, owner, identifier, cursor, limit):
+    agent = source_access(db, owner, identifier)
+    rows = requirement_sources.listing(db, owner, identifier, cursor, limit + 1)
+    if source_access(db, owner, identifier) != agent:
+        raise AgentDenied
+    return collection(rows, limit, "source_id")
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/sources/<uuid:did>")
+@ai_agent_bp.get("/agents/<identifier>/requirements/sources/<uuid:did>/<int:revision>")
+@owned
+def requirement_source(db, owner, identifier, did, cursor, limit, revision=None):
+    agent = source_access(db, owner, identifier)
+    if revision is not None and not 1 <= revision <= 2147483647:
+        raise documents.MissingDocument
+    row, blocks = requirement_sources.detail(db, owner, identifier, did, revision, cursor, limit)
+    if source_access(db, owner, identifier) != agent:
+        raise AgentDenied
+    return {**serialize(row), **collection(blocks, limit, "block_id")}
+
+
+@ai_agent_bp.delete("/agents/<identifier>/requirements/sources/<uuid:did>")
+@owned
+def delete_requirement_source(db, owner, identifier, did):
+    source_access(db, owner, identifier)
+    if requirement_sources.remove(db, rag_options(), owner, identifier, did):
+        return "", 204
+    return {"status": "deleting"}, 202
+
+
+@ai_agent_bp.post("/documents")
+@owned
+def upload_document(db, owner):
+    source, data = read_upload()
+    if not isinstance(source, str):
+        return source, data
     row, code = documents.index(db, rag_options(), owner, source, data)
     return serialize(documents.with_preview(db, row)), code
 
@@ -1429,6 +2056,21 @@ def repository_profile(db, identifier):
     if not agent or not agent.skills.get("git"):
         raise AgentDenied
     return agent
+
+
+@ai_agent_bp.post("/ui-ux/monitor")
+@owned(schema=web_monitor.Query)
+def monitor_ui(db, owner, payload):
+    try:
+        profiles = assistants(db)
+        result = ui_monitor.report(
+            db, owner, g.ai_subject, profiles, current_app.config, payload, rag_options().version
+        )
+        if assistants(db) != profiles:
+            raise AgentDenied
+        return result, 200, {"Cache-Control": "private, no-store"}
+    except connections.Unavailable:
+        raise AgentDenied from None
 
 
 @ai_agent_bp.post("/react-node/monitor")
@@ -1618,6 +2260,231 @@ def suite_operation(db, owner, identifier, payload, skill, run=None):
             )
         handler = registry.SKILLS["react_express", skill].job_handler
         return handler(db, owner, g.ai_subject, agent, payload, current_app.config, skill), 202
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/workspace")
+@owned(schema=ui_workspace.Query)
+def ui_dashboard(db, owner, identifier, payload):
+    return workspace_request(db, owner, identifier, payload)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections/<uuid:run>/triage")
+@owned(schema=ui_workspace.Triage)
+def ui_triage(db, owner, identifier, payload, run):
+    return workspace_request(db, owner, identifier, payload, run)
+
+
+def workspace_request(db, owner, identifier, payload, run=None):
+    try:
+        args = (db, owner, g.ai_subject, repository_profile(db, identifier), current_app.config)
+        result = (
+            ui_workspace.triage(*args, run, payload)
+            if run
+            else ui_workspace.workspace(*args, payload, approver())
+        )
+        return result, 200, {"Cache-Control": "private, no-store"}
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections/<uuid:run>/lessons")
+@owned(schema=ui_memory.Request)
+def design_lesson(db, owner, identifier, run, payload):
+    try:
+        return (
+            ui_memory.run(
+                db,
+                owner,
+                g.ai_subject,
+                repository_profile(db, identifier),
+                current_app.config,
+                run,
+                payload,
+                approver(),
+            ),
+            200,
+            {"Cache-Control": "private, no-store"},
+        )
+    except proposals_ui.Conflict:
+        return error(
+            409, "lesson_conflict", "Refresh the decision and confirm conflicting guidance."
+        )
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections/<uuid:run>/designs")
+@owned(schema=proposals_ui.Request)
+def design_proposal(db, owner, identifier, run, payload):
+    try:
+        result = proposals_ui.run(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            current_app.config,
+            run,
+            payload,
+            approver(),
+        )
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+        if payload.action == "preview":
+            headers.update(
+                {
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": proposals_ui.CSP,
+                    "Referrer-Policy": "no-referrer",
+                }
+            )
+        elif payload.action == "export":
+            headers["Content-Disposition"] = 'attachment; filename="design-handoff.json"'
+        return result, 200, headers
+    except proposals_ui.Conflict:
+        return error(
+            409, "design_conflict", "Refresh the design and check the approval and digest."
+        )
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/visual")
+@owned(schema=visual.Request)
+def visual_review(db, owner, identifier, payload):
+    try:
+        result = visual.run(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            current_app.config,
+            payload,
+            approver(),
+        )
+        return result, 200, {"Cache-Control": "private, no-store"}
+    except visual.Conflict:
+        return error(409, "baseline_conflict", "Refresh the baseline and check candidate results.")
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections/<uuid:run>/screenshots")
+@owned(schema=media.Request)
+def screenshot(db, owner, identifier, run, payload):
+    try:
+        result = inspection.screenshot(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            run,
+            payload,
+            current_app.config,
+            g.request_id,
+        )
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+        if isinstance(result, bytes):
+            headers["Content-Type"] = "image/png"
+        return result, 200, headers
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections")
+@owned(schema=inspection.Submit)
+def submit_inspection(db, owner, identifier, payload):
+    try:
+        value = request.headers.get("X-AI-Workflow")
+        try:
+            wid = UUID(value) if value else None
+        except ValueError:
+            raise AgentDenied from None
+        with db.transaction():
+            if wid:
+                linked = ui_monitor.workflow(db, owner, wid)
+                if not linked or linked["agent_id"] != identifier:
+                    raise AgentDenied
+                g.trace_session = linked["session_id"]
+                g.trace_workflow = wid
+            result = inspection.submit(
+                db,
+                owner,
+                g.ai_subject,
+                repository_profile(db, identifier),
+                payload,
+                current_app.config,
+                g.request_id,
+            )
+            job = db.execute(
+                """SELECT ui_workflow_id,artifact->>'request_id' original
+                FROM ai_agent_jobs WHERE run_id=%s FOR UPDATE""",
+                (result["run_id"],),
+            ).fetchone()
+            if job["original"] == g.request_id and wid:
+                db.execute(
+                    "UPDATE ai_agent_jobs SET ui_workflow_id=%s WHERE run_id=%s",
+                    (wid, result["run_id"]),
+                )
+            elif job["ui_workflow_id"] != wid:
+                raise AgentDenied
+            return result, 202
+    except browse.Stale:
+        return error(409, "git_stale", "Refresh the project revision.")
+    except connections.Unavailable:
+        raise AgentDenied from None
+    except TimeoutError:
+        return error(504, "git_timeout", "Repository inspection timed out.", True)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections/<uuid:run>/reviews")
+@owned(schema=accessibility.Review)
+def review_inspection(db, owner, identifier, run, payload):
+    return inspection_action(db, owner, identifier, run, "review", payload)
+
+
+@ai_agent_bp.post("/agents/<identifier>/ui-ux/inspections/<uuid:run>")
+@owned(schema=browser.Control)
+def control_inspection(db, owner, identifier, run, payload):
+    return inspection_action(db, owner, identifier, run, payload.action)
+
+
+def inspection_action(db, owner, identifier, run, action, review=None):
+    try:
+        return inspection.control(
+            db,
+            owner,
+            g.ai_subject,
+            repository_profile(db, identifier),
+            run,
+            action,
+            current_app.config,
+            review,
+        )
     except browse.Stale:
         return error(409, "git_stale", "Refresh the project revision.")
     except connections.Unavailable:
@@ -1987,3 +2854,603 @@ def git_action_history(db, owner, identifier, rid, **kwargs):
     if not approver():
         raise AgentDenied
     return actions.history(db, repository_profile(db, identifier), g.ai_subject, owner, rid)
+
+
+def record_action(db, owner, identifier, payload, kind, skills, build, *, actor=None):
+    key = request.headers.get("Idempotency-Key")
+    if not key or invalid_key(key):
+        return error(400, "invalid_request", "Supply an idempotency key.")
+
+    def authorize():
+        for prefix in ("profile:", "requirement:"):
+            db.execute(
+                "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s,0))",
+                (prefix + identifier,),
+            )
+        profile = requirement_access(
+            db, actor or owner, identifier, payload.profile_revision, extract=True, skills=skills
+        )[1]
+        if kind in {
+            "answers",
+            "readiness",
+            "links",
+            "change-decisions",
+            "case-reviews",
+            "verification",
+            "handoffs",
+        }:
+            decision_access(profile)
+        if kind == "links":
+            trace_resolver(db, owner, identifier).endpoint(payload.model_dump(mode="json"))
+        if kind == "reviews":
+            decision_access(profile)
+            if (
+                actor == owner
+                or requirement_records.packet_owner(
+                    db, identifier, payload.packet, g.ai_subject, actor
+                )
+                != owner
+            ):
+                raise AgentDenied
+        if kind == "specifications" and payload.reviewer == g.ai_subject:
+            raise AgentDenied
+        if (
+            kind in {"specifications", "baselines", "clarifications", "stories", "changes"}
+            and not profile
+        ):
+            raise AgentDenied
+        return profile
+
+    def verify(result, *, replay):
+        if kind == "handoffs":
+            requirement_handoffs.verify(
+                db,
+                (owner, identifier),
+                payload,
+                result,
+                partial(trace_resolver, db, owner, identifier),
+                current_app.config,
+                replay=replay,
+            )
+            authorize()
+        if kind == "verification":
+            report, _ = requirement_compliance.compute(
+                db, (owner, identifier), payload, trace_resolver(db, owner, identifier)
+            )
+            if report["digest"] != payload.digest:
+                raise chat.Conflict
+        if kind == "changes":
+            resolver = trace_resolver(db, owner, identifier)
+            for node in result["impact"]:
+                category, _, key = node.partition("/")
+                if category in {"case", "run", "design", "commit"}:
+                    resolver.resolve(key)
+
+    return requirement_records.write(
+        db,
+        (owner, identifier),
+        actor or owner,
+        kind,
+        payload,
+        key,
+        g.request_id,
+        authorize,
+        build,
+        verify,
+    )
+
+
+def record_read(db, owner, identifier, kind, record_id, skills, *, author=None):
+    requirement_access(db, owner, identifier, None, extract=True, skills=skills)
+    result = requirement_records.read(db, (author or owner, identifier), kind, record_id)
+    requirement_access(
+        db, owner, identifier, result["profile_revision"], extract=True, skills=skills
+    )
+    return result
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/conflicts")
+@owned(schema=requirement_conflicts.Analysis)
+def analyze_conflicts(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "conflicts",
+        requirement_conflicts.SKILLS,
+        requirement_records.analyze,
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/conflicts/<uuid:record_id>")
+@owned
+def conflict_report(db, owner, identifier, record_id, **kwargs):
+    return record_read(db, owner, identifier, "conflicts", record_id, requirement_conflicts.SKILLS)
+
+
+def decision_access(profile):
+    if not profile:
+        raise AgentDenied
+    policy = profile["policy"]
+    if (
+        policy["decision_owner"] != g.ai_subject
+        and policy["stakeholders"][g.ai_subject]["role"] not in policy["review_roles"]
+    ):
+        raise AgentDenied
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/clarifications")
+@owned(schema=requirement_clarifications.Ask)
+def ask_requirements(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "clarifications",
+        requirement_clarifications.ACCESS,
+        partial(requirement_records.ask, request_id=g.request_id),
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/answers")
+@owned(schema=requirement_clarifications.Answer)
+def answer_requirements(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "answers",
+        requirement_clarifications.ACCESS,
+        partial(requirement_records.answer, request_id=g.request_id),
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/clarifications/<uuid:record_id>")
+@owned
+def clarification_history(db, owner, identifier, record_id, **kwargs):
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    record_read(
+        db, owner, identifier, "clarifications", record_id, requirement_clarifications.ACCESS
+    )
+    result = requirement_records.conversation(db, (owner, identifier), record_id)
+    requirement_access(
+        db,
+        owner,
+        identifier,
+        result["profile_revision"],
+        extract=True,
+        skills=requirement_clarifications.ACCESS,
+    )
+    return result
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/specifications")
+@owned(schema=requirement_specifications.Generate)
+def generate_specification(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "specifications",
+        requirement_specifications.ACCESS,
+        requirement_records.generate,
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/specifications/<uuid:record_id>")
+@owned
+def read_specification(db, owner, identifier, record_id, **kwargs):
+    skills = requirement_specifications.ACCESS
+    requirement_access(db, owner, identifier, None, extract=True, skills=skills)
+    author = requirement_records.packet_owner(db, identifier, record_id, g.ai_subject, owner)
+    chat.lock(db, f"requirement-sources:{author}:{identifier}")
+    return record_read(db, owner, identifier, "specifications", record_id, skills, author=author)
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/reviews")
+@owned(schema=requirement_specifications.Review)
+def review_specification(db, owner, identifier, payload):
+    skills = requirement_specifications.ACCESS
+    requirement_access(db, owner, identifier, payload.profile_revision, extract=True, skills=skills)
+    author = requirement_records.packet_owner(db, identifier, payload.packet, g.ai_subject, owner)
+    return record_action(
+        db, author, identifier, payload, "reviews", skills, requirement_records.review, actor=owner
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/baselines")
+@owned(schema=requirement_specifications.Freeze)
+def freeze_baseline(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "baselines",
+        requirement_specifications.ACCESS,
+        requirement_records.freeze,
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/<any(baselines,reviews):kind>/<uuid:record_id>")
+@owned
+def read_requirement_decision(db, owner, identifier, kind, record_id, **kwargs):
+    return record_read(db, owner, identifier, kind, record_id, requirement_specifications.ACCESS)
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/specifications/<uuid:packet>/review")
+@owned
+def specification_decision(db, owner, identifier, packet, **kwargs):
+    skills = requirement_specifications.ACCESS
+    requirement_access(db, owner, identifier, None, extract=True, skills=skills)
+    author = requirement_records.packet_owner(db, identifier, packet, g.ai_subject, owner)
+    chat.lock(db, f"requirement-sources:{author}:{identifier}")
+    decision = db.execute(
+        """SELECT record_id,created_at FROM ai_req_records WHERE owner_id=%s
+        AND project=%s AND kind='reviews' AND receipt->>'packet'=%s""",
+        (author, identifier, str(packet)),
+    ).fetchone()
+    if not decision:
+        raise documents.MissingDocument
+    result = record_read(
+        db, owner, identifier, "reviews", decision["record_id"], skills, author=author
+    )
+    return {**result, "reviewed_at": decision["created_at"].isoformat()}
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/stories")
+@owned(schema=requirement_stories.Generate)
+def generate_story(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "stories",
+        requirement_stories.ACCESS,
+        requirement_records.story,
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/readiness")
+@owned(schema=requirement_stories.Ready)
+def review_story(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "readiness",
+        requirement_stories.ACCESS,
+        requirement_records.ready,
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/stories/<uuid:record_id>")
+@owned
+def get_story(db, owner, identifier, record_id, **kwargs):
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    result = record_read(db, owner, identifier, "stories", record_id, requirement_stories.ACCESS)
+    state = requirement_records.story_status(
+        db, (owner, identifier), record_id, result["profile_revision"]
+    )
+    return {**result, "state": state}
+
+
+def trace_resolver(db, owner, identifier):
+    agent = requirement_access(
+        db, owner, identifier, None, extract=True, skills=requirement_traceability.SKILLS
+    )[0]
+    return requirement_traceability.Resolver(
+        db, (owner, identifier), g.ai_subject, agent, current_app.config
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/links")
+@owned(schema=requirement_traceability.Link)
+def confirm_requirement_link(db, owner, identifier, payload):
+    resolver = trace_resolver(db, owner, identifier)
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "links",
+        requirement_traceability.SKILLS,
+        partial(requirement_traceability.confirm, resolver=resolver),
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/traceability")
+@owned(schema=requirement_traceability.Query)
+def trace_requirements(db, owner, identifier, payload):
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    requirement_access(
+        db,
+        owner,
+        identifier,
+        payload.profile_revision,
+        extract=True,
+        skills=requirement_traceability.SKILLS,
+    )
+    view = requirement_traceability.graph(
+        db, (owner, identifier), payload, trace_resolver(db, owner, identifier)
+    )
+    if view != requirement_traceability.graph(
+        db, (owner, identifier), payload, trace_resolver(db, owner, identifier)
+    ):
+        raise chat.Conflict
+    headers = {"Cache-Control": "private, no-store"}
+    if payload.export:
+        headers["Content-Disposition"] = 'attachment; filename="traceability.json"'
+    return {**view, "request_id": g.request_id}, 200, headers
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/changes")
+@owned(schema=requirement_changes.Proposal)
+def propose_requirement_change(db, owner, identifier, payload):
+    resolver = trace_resolver(db, owner, identifier)
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "changes",
+        requirement_changes.ACCESS,
+        partial(requirement_changes.propose, resolver=resolver),
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/change-decisions")
+@owned(schema=requirement_changes.Decision)
+def decide_requirement_change(db, owner, identifier, payload):
+    resolver = trace_resolver(db, owner, identifier)
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "change-decisions",
+        requirement_changes.ACCESS,
+        partial(requirement_changes.decide, resolver=resolver),
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/cases")
+@owned(schema=requirement_cases.Generate)
+def requirement_test_cases(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "cases",
+        requirement_cases.ACCESS,
+        requirement_cases.generate,
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/case-reviews")
+@owned(schema=requirement_cases.Review)
+def review_requirement_cases(db, owner, identifier, payload):
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "case-reviews",
+        requirement_cases.ACCESS,
+        requirement_cases.review,
+    )
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/cases/<uuid:record_id>")
+@owned
+def get_requirement_cases(db, owner, identifier, record_id, **kwargs):
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    plan = record_read(db, owner, identifier, "cases", record_id, requirement_cases.ACCESS)
+    status = requirement_records.story_status(
+        db, (owner, identifier), plan["story"], plan["profile_revision"]
+    )
+    if status in {"review_required", "superseded"}:
+        return {**plan, "status": "stale"}
+    review = db.execute(
+        """SELECT receipt FROM ai_req_records WHERE owner_id=%s AND project=%s
+        AND kind='case-reviews' AND receipt->>'digest'=%s""",
+        (owner, identifier, plan["digest"]),
+    ).fetchone()
+    if review:
+        return {
+            **plan,
+            "status": "reviewed",
+            "planned": review["receipt"]["planned"],
+            "review": review["receipt"]["record_id"],
+        }
+    return plan
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/compliance")
+@owned(schema=requirement_compliance.Query)
+def requirement_assessment(db, owner, identifier, payload):
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+
+    def evaluate():
+        requirement_access(
+            db,
+            owner,
+            identifier,
+            payload.profile_revision,
+            extract=True,
+            skills=requirement_compliance.ACCESS,
+        )
+        return requirement_compliance.compute(
+            db, (owner, identifier), payload, trace_resolver(db, owner, identifier)
+        )[0]
+
+    report = evaluate()
+    decisions = db.execute(
+        """SELECT receipt-'members' AS decision,created_at FROM ai_req_records
+        WHERE owner_id=%s AND project=%s AND kind='verification' AND receipt->>'digest'=%s
+        ORDER BY created_at DESC LIMIT 25""",
+        (owner, identifier, report["digest"]),
+    ).fetchall()
+    if report != evaluate():
+        raise chat.Conflict
+    return (
+        {
+            **report,
+            "request_id": g.request_id,
+            "reviews": [
+                {**row["decision"], "time": row["created_at"].isoformat()} for row in decisions
+            ],
+        },
+        200,
+        {"Cache-Control": "private, no-store"},
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/verification")
+@owned(schema=requirement_compliance.Decision)
+def requirement_verification(db, owner, identifier, payload):
+    resolver = trace_resolver(db, owner, identifier)
+    return record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "verification",
+        requirement_compliance.ACCESS,
+        partial(requirement_compliance.sign, resolver=resolver),
+    )
+
+
+REQUIREMENT_VIEWS = {
+    "drafts": (),
+    "specifications": requirement_specifications.ACCESS,
+    "baselines": requirement_specifications.ACCESS,
+    "reviews": requirement_specifications.ACCESS,
+    "clarifications": requirement_clarifications.ACCESS,
+    "answers": requirement_clarifications.ACCESS,
+    "stories": requirement_stories.ACCESS,
+    "cases": requirement_cases.ACCESS,
+    "changes": requirement_changes.ACCESS,
+    "change-decisions": requirement_changes.ACCESS,
+    "conflicts": requirement_conflicts.SKILLS,
+}
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/workspace")
+@owned(schema=requirement_workspace.Search)
+def search_requirement_workspace(db, owner, identifier, payload):
+    def authorize():
+        return requirement_access(
+            db,
+            owner,
+            identifier,
+            payload.profile_revision,
+            extract=True,
+            skills=REQUIREMENT_VIEWS[payload.kind],
+        )
+
+    grant = authorize()
+    result = requirement_workspace.search(db, (owner, identifier), g.ai_subject, payload)
+    if grant != authorize():
+        raise AgentDenied
+    return {**result, "request_id": g.request_id}, 200, {"Cache-Control": "private, no-store"}
+
+
+@ai_agent_bp.get("/agents/<identifier>/requirements/records/<kind>/<uuid:record_id>")
+@owned
+def requirement_record_detail(db, owner, identifier, kind, record_id, **kwargs):
+    if kind not in {"changes", "change-decisions", "answers"}:
+        raise documents.MissingDocument
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    row = record_read(db, owner, identifier, kind, record_id, REQUIREMENT_VIEWS[kind])
+    if kind == "changes":
+        resolver = trace_resolver(db, owner, identifier)
+        for node in row["impact"]:
+            category, _, key = node.partition("/")
+            if category in {"case", "run", "design", "commit"}:
+                resolver.resolve(key)
+    return row, 200, {"Cache-Control": "private, no-store"}
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/export")
+@owned(schema=requirement_workspace.Export)
+def export_requirement_workspace(db, owner, identifier, payload):
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+
+    def authorize():
+        return requirement_access(db, owner, identifier, payload.profile_revision, extract=True)
+
+    grant = authorize()
+    snapshot = requirement_workspace.snapshot(
+        db, (owner, identifier), payload, grant[1], g.request_id
+    )
+    content, mime = requirement_workspace.render(snapshot, payload.format)
+    if grant != authorize():
+        raise AgentDenied
+    return (
+        content,
+        200,
+        {
+            "Cache-Control": "private, no-store",
+            "Content-Type": mime,
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": f'attachment; filename="requirements.{payload.format}"',
+        },
+    )
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/report")
+@owned(schema=requirement_conflicts.Request)
+def requirement_report_view(db, owner, identifier, payload):
+    def authorize():
+        return requirement_access(
+            db,
+            owner,
+            identifier,
+            payload.profile_revision,
+            extract=True,
+            skills=requirement_report.ACCESS,
+        )
+
+    chat.lock(db, f"requirement-sources:{owner}:{identifier}")
+    grant = authorize()
+    deadline = monotonic() + 10
+    try:
+        result = requirement_report.compute(db, (owner, identifier), payload.profile_revision)
+    except TimeoutError:
+        return error(504, "report_interrupted", "Retry the report.")
+    if monotonic() >= deadline:
+        return error(504, "report_expired", "Retry the report.")
+    if grant != authorize():
+        raise AgentDenied
+    return {**result, "request_id": g.request_id}, 200, {"Cache-Control": "private, no-store"}
+
+
+@ai_agent_bp.post("/agents/<identifier>/requirements/handoffs")
+@owned(schema=requirement_handoffs.Review)
+def requirement_handoff_view(db, owner, identifier, payload):
+    if payload.deadline > datetime.now(UTC) + timedelta(minutes=5):
+        return error(400, "invalid_request", "Use a deadline within five minutes.")
+    result = record_action(
+        db,
+        owner,
+        identifier,
+        payload,
+        "handoffs",
+        requirement_traceability.SKILLS,
+        partial(
+            requirement_handoffs.collect,
+            resolve=partial(trace_resolver, db, owner, identifier),
+            config=current_app.config,
+        ),
+    )
+    if not isinstance(result, dict):
+        return result
+    return result, 200, {"Cache-Control": "private, no-store"}

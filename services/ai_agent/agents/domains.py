@@ -4,7 +4,7 @@ from functools import partial
 from types import MappingProxyType
 
 from ..rag import decision
-from .system import cicd, cpp, csharp, dotnet, excel, git, react_express
+from .system import cicd, cpp, csharp, dotnet, excel, git, react_express, requirement, ui_ux
 
 SPECIALISTS = MappingProxyType(
     {
@@ -15,6 +15,8 @@ SPECIALISTS = MappingProxyType(
         "react_express": react_express,
         "csharp": csharp,
         "cpp": cpp,
+        "ui_ux": ui_ux,
+        "requirement": requirement,
     }
 )
 
@@ -41,6 +43,9 @@ def answer(role, agent, payload, history, lookup, invoke):
     )
     # decision.answer uses the existing account/project-filtered lookup and citation checks.
     # No model-selected tools are available on this path.
-    return decision.answer(
+    result = decision.answer(
         payload, history, lookup, partial(invoke, instructions=instructions), set()
     )
+    if module is ui_ux and isinstance(result, dict) and result.get("answer"):
+        result["answer"] = ui_ux.LIMIT + "\n\n" + result["answer"]
+    return result

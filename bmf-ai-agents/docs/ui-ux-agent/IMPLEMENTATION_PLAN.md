@@ -1,6 +1,6 @@
 # UI/UX Expert Agent implementation plan
 
-This independent roadmap covers [requirements](REQUIREMENTS.md) R1–R8. All deliverables are proposed. Follow the [short prompts](MASTER_PROMPT.md) and [register](IMPLEMENTATION_STATUS.md). Start with `Implement UI/UX Agent Phase 01`.
+This independent roadmap covers [requirements](REQUIREMENTS.md) R1–R8. Use the [short prompts](MASTER_PROMPT.md) and [register](IMPLEMENTATION_STATUS.md) to distinguish verified, blocked and planned work.
 
 | Guide | Deliverable | Requirement |
 |---|---|---|
@@ -24,6 +24,6 @@ This independent roadmap covers [requirements](REQUIREMENTS.md) R1–R8. All del
 
 ## Sequencing
 
-Verify each predecessor before advancing. The first four phases establish access and provenance. Phases 05–11 add independent evidence types. Phases 12–13 turn evidence into reviewed specifications and memory. Phases 14–15 expose real results and monitoring. Phases 16–17 require controlled integration and independent release evidence.
+Verify each predecessor before advancing. The approved automated sequence for Phases 09–15 defers only Phase 07 live vision verification and Phase 08 manual screen-reader verification. Track both outstanding checks in the [register](IMPLEMENTATION_STATUS.md). The first four phases establish access and provenance. Phases 05–11 add independent evidence types. Phases 12–13 turn evidence into reviewed specifications and memory. Phases 14–15 expose real results and monitoring. Phases 16–17 require controlled integration and independent release evidence.
 
 Each phase owns its necessary API, permissions, migration, tests, observability and operating notes. Do not defer backend controls to the dashboard phase. Follow the [shared contracts](ARCHITECTURE.md#shared-service-contracts) and extend existing services only when required by a verified gap.

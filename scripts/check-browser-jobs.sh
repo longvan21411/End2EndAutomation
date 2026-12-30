@@ -17,4 +17,5 @@ compose up -d --wait --wait-timeout 90 postgres
 address=$(compose port postgres 5432)
 export POSTGRES_PORT=${address##*:}
 "$python_bin" -m services.ai_agent.migrate
-RUN_BROWSER_JOBS=1 "$python_bin" -m unittest -v "${@:-tests.test_ai_browser}"
+if (($# == 0)); then set -- tests.test_ai_browser tests.test_ui_media tests.test_ui_accessibility tests.test_ui_responsive tests.test_ui_journey tests.test_ui_visual tests.test_ui_proposals tests.test_ui_memory tests.test_ui_monitor tests.test_ui_workspace.Workspace.test_workspace; fi
+RUN_BROWSER_JOBS=1 "$python_bin" -m unittest -v "$@"

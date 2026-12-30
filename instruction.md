@@ -109,8 +109,9 @@ Follow these steps once when setting up a new development environment.
    python3 -m venv .venv
    source .venv/bin/activate
    ```
-3. Install required Python packages:
+3. Install the native build dependencies for the checksum-pinned Pillow source, then install Python packages. On Ubuntu with Python 3.12, run the following commands. Repeat the pip install for existing environments after changing the pin.
    ```bash
+   sudo apt-get install -y build-essential python3.12-dev libjpeg-dev zlib1g-dev libfreetype6-dev
    pip install --upgrade pip
    pip install -r requirements.txt
    ```
@@ -348,7 +349,7 @@ The **Continuous Integration Gate (G1)** acts as the automated quality and secur
 4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s tests -p "test_*.py"`).
 5. **Compliance Check (Trivy / OSV)**:
    - **Trivy**: Scans filesystem and dependencies for `HIGH` and `CRITICAL` vulnerabilities.
-   - **OSV-Scanner**: Scans `requirements.txt` against open-source vulnerability databases.
+   - **OSV-Scanner**: Scans the installed dependency tree of `requirements.txt` via a CycloneDX inventory. The inventory checks version constraints and verifies direct archive URLs and SHA-256 hashes against pip installation metadata.
    - Local command: `./scripts/compliance-check.sh`
 6. **Fail and Block**: If any test, linter, or compliance check fails, the gate fails and blocks PR merge into `main`.
 7. **Approve Merge**: When all quality, test, and compliance requirements pass, the gate issues the G1 Approval certificate and marks the PR ready for merge.

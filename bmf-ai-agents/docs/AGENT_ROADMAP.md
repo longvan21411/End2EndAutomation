@@ -1,6 +1,6 @@
 # Agent architecture roadmap
 
-The proposed [UI/UX Expert roadmap](ui-ux-agent/IMPLEMENTATION_PLAN.md) starts with **Implement UI/UX Agent Phase 01**.
+The [UI/UX Expert roadmap](ui-ux-agent/IMPLEMENTATION_PLAN.md) tracks design review, knowledge, source analysis and controlled inspections. See the [register](ui-ux-agent/IMPLEMENTATION_STATUS.md) for the next phase.
 
 The [React/Node.js Expert roadmap](react-node-agent/IMPLEMENTATION_PLAN.md) has its own 17 phases. Start with **Implement React Node Agent Phase 01**.
 
@@ -29,7 +29,7 @@ These milestones track the agent work separately from the numbered AI implementa
 ## Monitoring requirements
 
 - Agent activity and Agent tokens read the system catalog returned by Flask. A registered role with no recorded executions must remain distinguishable from a measured zero-token call. Include the session's User Agent ID in workflow inspection.
-- Agent Traceability and System logs use the original session binding and recorded events. Preserve event IDs, durations, outcomes, request links and workflow history.
+- Flask requests and System logs use the original session binding and recorded events. Preserve event IDs, durations, outcomes, request links and workflow history.
 - System status refreshes registered system and available user counts under the current account. Registration does not demonstrate provider health.
 - Documents lists explicit assignments to visible, enabled projects for documents the caller can access. General Assistant uses the account's normal sources.
 - Data Explorer includes the session's User Agent ID and pinned version in prompt flow. Legacy rows may have no version.

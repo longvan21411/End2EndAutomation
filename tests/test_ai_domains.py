@@ -64,8 +64,81 @@ class Routing(unittest.TestCase):
         for profile in (registry.CFW, registry.ORIGINAL_GENERAL):
             self.assertIsNone(domains.select("Node.js", profile))
 
+    def test_ui_review(self):
+        agent = registry.Assistant(
+            id="design",
+            name="Design",
+            instructions="Review designs",
+            skills={
+                **registry.CORE,
+                "tool": ["chat"],
+                "react_express": ["web_review"],
+                "git": ["git_review"],
+                "ui_ux": ["ui_review"],
+            },
+        )
+        for prompt, expected in [
+            ("Review my UI", "ui_ux"),
+            ("UI/UX critique of React", "ui_ux"),
+            ("Implement React UI layout", "react_express"),
+            ("React design review", "react_express"),
+            ("Git UI/UX changes", "git"),
+            ("database design", None),
+        ]:
+            self.assertEqual(domains.select(prompt, agent), expected)
+        for profile, version in zip(
+            (registry.GENERAL, registry.CFW, registry.FLEAT),
+            (
+                "c889c29c463153c4096a2458be7d46fec89fb4204f620e2815f02dde4a5a296a",
+                "231957d2c6ff9784614275b76470c019ed9d7211dd1153b29d1dc015b36bd3cf",
+                "3be30c05feee833d22e7b705a98c1e722c7c3500c90ab5fdedaa5574b446352d",
+            ),
+            strict=True,
+        ):
+            self.assertEqual(profile.configuration_version, version)
+            self.assertIsNone(domains.select("Review my UI", profile))
+            with self.assertRaises(PermissionError):
+                domains.answer("ui_ux", profile, None, None, None, None)
+        with self.assertRaises(ValidationError):
+            registry.Assistant.model_validate(
+                {**agent.model_dump(), "skills": {**agent.skills, "ui_ux": ["ui_unregistered"]}}
+            )
+        self.assertIn(("ui_ux", "ui_mockup"), registry.SKILLS)
+        skill = registry.SKILLS["ui_ux", "ui_review"].describe()
+        self.assertEqual(skill["dispatch"], "review")
+        self.assertIn("BMF", skill["dependencies"])
+        self.assertTrue(skill["source"].endswith("/system/ui_ux.py"))
+
+    def test_requirement_review(self):
+        profile = registry.CFW.model_dump()
+        profile["skills"].update(
+            requirement=["requirement_review"], git=["git_review"], ui_ux=["ui_review"]
+        )
+        agent = registry.Assistant.model_validate(profile)
+        for prompt, expected in [
+            ("Review this requirement: Git shall record changes", "requirement"),
+            ("Requirements review for UI/UX", "requirement"),
+            ("Assess the following functional requirements", "requirement"),
+            ("Git requirements review", "git"),
+            ("Review my UI requirements", "ui_ux"),
+            ("Explain Git requirements", "git"),
+            ("Review requirements.txt", None),
+            ("What are the system requirements?", None),
+        ]:
+            self.assertEqual(domains.select(prompt, agent), expected, prompt)
+        for default in (registry.GENERAL, registry.ORIGINAL_GENERAL, registry.CFW, registry.FLEAT):
+            self.assertIsNone(domains.select("Review these requirements", default))
+        profile["skills"]["requirement"] = ["git_review"]
+        with self.assertRaises(ValidationError):
+            registry.Assistant.model_validate(profile)
+        skill = registry.SKILLS["requirement", "requirement_review"].describe()
+        self.assertEqual(
+            (skill["dispatch"], skill["effect"], skill["version"]), ("review", "read", 1)
+        )
+        self.assertIn("BMF", skill["dependencies"])
+
     def test_permissions(self):
-        self.assertEqual(set(CASES), set(domains.SPECIALISTS))
+        self.assertEqual(set(CASES) | {"ui_ux", "requirement"}, set(domains.SPECIALISTS))
         for role, prompt in CASES.items():
             with self.subTest(role=role):
                 self.assertEqual(domains.select(prompt, registry.GENERAL), role)
@@ -118,6 +191,21 @@ class SkillDispatch(unittest.TestCase):
             workflow_id="workflow",
             request_id="request",
         )
+
+    def test_requirement_revoked_before_dispatch(self):
+        profile = registry.CFW.model_dump()
+        profile["skills"]["requirement"] = ["requirement_review"]
+        payload = self.payload.model_copy(
+            update={"message": "Review these requirements", "use_documents": True}
+        )
+        plan = planner.route(payload, [], registry.Assistant.model_validate(profile))
+        self.assertEqual(plan, {"plan": "specialist", "specialist": "requirement"})
+        del profile["skills"]["requirement"]
+        for denied in (registry.Assistant.model_validate(profile), registry.FLEAT):
+            with self.assertRaises(PermissionError):
+                self.dispatch(plan["specialist"], "requirement_review", denied, payload=payload)
+        self.lookup.assert_not_called()
+        self.invoke.assert_not_called()
 
     def test_shared_review_contract(self):
         for role, skill in [("react_express", "web_review"), ("cicd", "pipeline_review")]:
@@ -243,7 +331,37 @@ class SkillDispatch(unittest.TestCase):
         from services.ai_agent.git.write_catalog import WRITES
 
         self.assertEqual(
-            {s["name"] for s in skills if s["effect"] == "write"}, {"rename_session", *WRITES}
+            {s["name"] for s in skills if s["effect"] == "write"},
+            {
+                "ambiguity_detection",
+                "implementation_compliance",
+                "test_scenario_generate",
+                "test_case_generate",
+                "test_coverage_analysis",
+                "requirement_compare",
+                "change_impact_analysis",
+                "change_request_generate",
+                "requirement_linking",
+                "traceability_analysis",
+                "coverage_analysis",
+                "user_story_generate",
+                "acceptance_criteria_generate",
+                "requirement_generate",
+                "srs_generate",
+                "requirement_clarification",
+                "consistency_check",
+                "conflict_detection",
+                "dependency_analysis",
+                "gap_analysis",
+                "completeness_analysis",
+                "duplicate_detection",
+                "rename_session",
+                "requirement_classify",
+                "requirement_extract",
+                "requirement_normalize",
+                "testability_analysis",
+                *WRITES,
+            },
         )
         self.assertNotIn("handler", json.dumps(skills))
 
@@ -424,6 +542,98 @@ class Integration(unittest.TestCase):
             [("2", "ok"), ("1", "timeout")],
         )
         self.assertNotIn(body["message"], response.text)
+
+    def test_requirement_profile_revocation(self):
+        app.config["AI_AGENT_ADMINS"] = "alice"
+        path = BASE + "/agents"
+        key = "review_" + uuid4().hex
+        profile = {
+            "id": key,
+            "name": "Review",
+            "instructions": "Review supplied text",
+            "subjects": ["alice"],
+            "skills": {**registry.CORE, "tool": ["chat"], "requirement": ["requirement_review"]},
+        }
+        data = {"profile": profile, "enabled": True, "revision": 0}
+        self.assertEqual(self.client.post(path, headers=ALICE, json=data).status_code, 201)
+        session = self.client.post(BASE + "/sessions", headers=ALICE, json={"agent_id": key})
+        sid = session.json["session_id"]
+        self.addCleanup(self.client.delete, BASE + "/sessions/" + sid, headers=ALICE)
+        body = {
+            "session_id": sid,
+            "message": "Review this requirement: Git shall respond quickly.",
+            "use_documents": False,
+        }
+        client = self.factory.return_value
+        client.invoke.return_value = AIMessage(
+            content="Specify a time limit.", usage_metadata=USAGE
+        )
+        reply = self.client.post(BASE + "/chat", headers=ALICE, json=body)
+        self.assertEqual(reply.status_code, 200, reply.json)
+        self.assertIn("Requirement specialist", client.invoke.call_args.args[0][0].content)
+        del profile["skills"]["requirement"]
+        data["revision"] = 1
+        self.assertEqual(
+            self.client.put(path + "/" + key, headers=ALICE, json=data).status_code, 200
+        )
+        with patch.object(execution, "dispatch") as dispatch:
+            self.assertEqual(
+                self.client.post(BASE + "/chat", headers=ALICE, json=body).status_code, 403
+            )
+            dispatch.assert_not_called()
+        client.invoke.assert_called_once()
+        client.bind_tools.assert_not_called()
+
+    def test_ui_review_replay(self):
+        profile = {
+            "id": "design",
+            "name": "Design",
+            "instructions": "Review designs",
+            "subjects": ["alice"],
+            "skills": {**registry.CORE, "tool": ["chat"], "ui_ux": ["ui_review"]},
+        }
+        url = BASE + "/sessions"
+
+        def create():
+            return self.client.post(url, headers=ALICE, json={"agent_id": "design"})
+
+        app.config["AI_USER_AGENTS"] = json.dumps([{**profile, "subjects": []}])
+        self.assertEqual(create().status_code, 403)
+        app.config["AI_USER_AGENTS"] = json.dumps([profile])
+        sid = create().json["session_id"]
+        self.addCleanup(self.client.delete, url + "/" + sid, headers=ALICE)
+        client = self.factory.return_value
+        client.invoke.return_value = AIMessage(content="Improve focus", usage_metadata=USAGE)
+        body = {
+            "session_id": sid,
+            "message": "UI/UX critique of navigation",
+            "use_documents": False,
+        }
+        headers = {**ALICE, "Idempotency-Key": str(uuid4())}
+        with patch.object(execution, "dispatch", wraps=execution.dispatch) as dispatch:
+            reply = self.client.post(BASE + "/chat", headers=headers, json=body)
+            self.assertEqual(reply.status_code, 200, reply.json)
+            self.assertEqual(
+                self.client.post(BASE + "/chat", headers=headers, json=body).json, reply.json
+            )
+            dispatch.assert_called_once()
+        wid = reply.json["workflow_id"]
+        self.assertEqual(str(dispatch.call_args.kwargs["workflow_id"]), wid)
+        self.assertIn("No browser", reply.json["answer"])
+        client.invoke.assert_called_once()
+        client.bind_tools.assert_not_called()
+        detail = self.client.get(BASE + "/tokens/workflows/" + wid, headers=ALICE).json
+        self.assertEqual(
+            [
+                (r["agent_role"], r["total_tokens"])
+                for r in detail["rows"]
+                if r["usage_source"] == "provider"
+            ],
+            [("ui_ux", 10)],
+        )
+        with connect(app.config["AI_DATABASE"]) as db:
+            checkpoint = PostgresSaver(db).get({"configurable": {"thread_id": wid}})
+            self.assertEqual(checkpoint["channel_values"]["specialist"], "ui_ux")
 
     def test_pinned_web_review_replay(self):
         url = BASE + "/sessions"

@@ -1,6 +1,7 @@
 import psycopg
 from psycopg.types.json import Jsonb
 
+from ..rag import design
 from ..rag.embeddings import Chroma
 from ..rag.ingest import InvalidDocument, ModelUnavailable, Unavailable, digest, original, split
 from .chat import Conflict, lock
@@ -52,7 +53,7 @@ def with_preview(db, row):
 def provenance(db, did, revision):
     return db.execute(
         """SELECT publisher,version,url,section,rights,file_sha256,section_sha256,
-                  revision,retrieved_at,retired_at FROM ai_official_sources
+                  revision,retrieved_at,retired_at,design,requirement FROM ai_official_sources
            WHERE document_id=%s AND (%s::int IS NULL OR revision=%s)
            ORDER BY revision DESC LIMIT 1""",
         (did, revision, revision),
@@ -120,7 +121,9 @@ def remove(db, options, owner, did):
     return cleanup(db, options, row)
 
 
-def index(db, options, owner, source, data, *, force=False, publication=None):
+def index(
+    db, options, owner, source, data, *, force=False, publication=None, expected_revision=None
+):
     # Serialize writes in this owner's namespace, including duplicate checks.
     lock(db, f"documents:{owner}")
     scope = "repository" if owner is None else "knowledge"
@@ -148,14 +151,20 @@ def index(db, options, owner, source, data, *, force=False, publication=None):
         if duplicate:
             if publication:
                 previous = provenance(db, duplicate["document_id"], duplicate["revision"])
-                if (
-                    not previous
-                    or previous["retired_at"]
-                    or duplicate["source"] != source
-                    or any(previous[k] != v for k, v in publication.items())
-                ):
+                if not previous or previous["retired_at"] or duplicate["source"] != source:
                     raise Conflict
-            return {**duplicate, "duplicate": True}, 200
+                changed = any(previous[k] != v for k, v in publication.items())
+                if changed and publication.get("requirement"):
+                    duplicate = None
+                elif changed and not publication.get("design"):
+                    raise Conflict
+                # A new operator approval can renew expired or revised policy.
+                if publication.get("design") and (changed or not design.fresh(previous)):
+                    duplicate = None
+            if duplicate:
+                return {**duplicate, "duplicate": True}, 200
+    if expected_revision is not None and expected_revision != (row["revision"] if row else 0):
+        raise Conflict
     chunks = split(source, data, options)
     with db.transaction():
         if row is None:
@@ -177,8 +186,8 @@ def index(db, options, owner, source, data, *, force=False, publication=None):
             db.execute(
                 """INSERT INTO ai_official_sources
                 (document_id,revision,publisher,version,url,section,rights,file_sha256,
-                section_sha256,approved_by,retrieved_at)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s,now()))""",
+                section_sha256,approved_by,retrieved_at,design,requirement)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,coalesce(%s,now()),%s,%s)""",
                 (
                     did,
                     rev,
@@ -191,9 +200,15 @@ def index(db, options, owner, source, data, *, force=False, publication=None):
                     checksum,
                     owner,
                     publication.get("retrieved_at"),
+                    Jsonb(publication["design"]) if publication.get("design") else None,
+                    Jsonb(publication["requirement"]) if publication.get("requirement") else None,
                 ),
             )
             citation = {k: publication[k] for k in ("publisher", "version", "url", "section")}
+            if publication.get("design"):
+                citation["design"] = publication["design"]
+            if publication.get("requirement"):
+                citation["requirement"] = publication["requirement"]
             chunks = [(text, {**locator, "official": citation}) for text, locator in chunks]
         queue(db, did, rev)
     key = revision_key(row, rev)

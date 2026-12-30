@@ -128,12 +128,13 @@ jobs:
         continue-on-error: false
 
       # Function 5B: OSV-Scanner Compliance Audit
+      - name: Inventory installed Python dependencies including source pins
+        run: python scripts/python_sbom.py > requirements.cdx.json
       - name: 🔍 Google OSV-Scanner Dependency Audit
-        uses: google/osv-scanner-action@v1.9.0
+        uses: google/osv-scanner-action/osv-scanner-action@v1.9.0
         with:
           scan-args: |-
-            --lockfile=requirements.txt
-            .
+            --sbom=requirements.cdx.json
         continue-on-error: false
 
   # ============================================================================

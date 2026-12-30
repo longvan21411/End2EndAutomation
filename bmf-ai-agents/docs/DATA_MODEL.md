@@ -1,6 +1,8 @@
 # AI Agent data model
 
-The [UI/UX data model](ui-ux-agent/ARCHITECTURE.md#proposed-data-model) lists candidate records only.
+[Migration 032](../../services/ai_agent/storage/migrations/032_design_guidance.sql) adds nullable `design` metadata to `ai_official_sources`. Migrations 033 and 034 add immutable project profiles and design reports. Migration 035 links encrypted screenshots to their profile and expiring job. Migration 036 attaches [manual accessibility reviews](ui-ux-agent/ACCESSIBILITY.md) to expiring inspection jobs. Migrations 037 and 038 add [baseline decisions and immutable design proposals](ui-ux-agent/EVALUATION.md). Baseline decisions retain history after the image handle is cleared. Proposals and review decisions cascade with their source job. See [source inspection](ui-ux-agent/INSPECTION.md).
+
+Migration 039 adds consented [design lessons](ui-ux-agent/KNOWLEDGE.md#reviewed-project-decisions) and an index on published decisions. Migration 040 links finding dispositions to retained jobs. Migration 041 adds the optional owner-scoped workflow link and start time to jobs. Deleting a workflow clears its link. No token records are copied. See [monitoring](ui-ux-agent/ARCHITECTURE.md#monitoring-and-reporting).
 
 Persistence contracts for the [API](API_DESIGN.md). PostgreSQL determines ownership, visibility and workflow state. Original files support rebuilding the knowledge index. ChromaDB is a derived search index.
 

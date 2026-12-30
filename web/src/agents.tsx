@@ -7,6 +7,7 @@ import { AgentVersions } from "./agent-versions";
 import { Playground } from "./playground";
 import { AgentMonitor } from "./agent-monitor";
 import { SystemDetail } from "./system-detail";
+import { RequirementWorkspace } from "./requirement-workspace";
 import "./agents.css";
 
 type Skills = Record<string, string[]>;
@@ -290,6 +291,13 @@ export function Agents({
     logs: (id: string) => void;
     open: (id: string) => void;
 }) {
+    const [requirements, setRequirements] = useState(false);
+    const projects = directory.user.filter(
+        (a) =>
+            a.selectable &&
+            a.id !== "general" &&
+            a.skills.requirement?.includes("requirement_extract"),
+    );
     const [detailId, setDetailId] = useState(initialId);
     const detail = directory.user.find((a) => a.id === detailId);
     const [query, setQuery] = useState("");
@@ -305,12 +313,18 @@ export function Agents({
         setQuery("");
         setStatus("");
     }
-    const [system, setSystem] = useState(webLink().has("react-node"));
+    const [system, setSystem] = useState(
+        webLink().has("react-node") || webLink().has("ui-ux"),
+    );
     const [selectedProfile, selectProfile] = useState(
         webLink().get("project") || "general",
     );
     const [roleId, setRole] = useState(
-        webLink().has("react-node") ? "react_express" : "",
+        webLink().has("react-node")
+            ? "react_express"
+            : webLink().has("ui-ux")
+              ? "ui_ux"
+              : "",
     );
     const role = directory.system.find((a) => a.id === roleId);
     const [edit, setEdit] = useState<{ item?: Managed; docs: DocumentRow[] }>();
@@ -426,6 +440,15 @@ export function Agents({
                 </SystemDetail>
             </section>
         );
+    if (requirements && projects.length)
+        return (
+            <RequirementWorkspace
+                projects={projects}
+                api={api}
+                directory={directory}
+                close={() => setRequirements(false)}
+            />
+        );
     if (detail)
         return (
             <section className="page agent-directory">
@@ -532,6 +555,11 @@ export function Agents({
                 >
                     User Agents
                 </button>
+                {projects.length > 0 && (
+                    <button onClick={() => setRequirements(true)}>
+                        Requirements
+                    </button>
+                )}
                 {!system && directory.can_manage && (
                     <button
                         className="create-agent"

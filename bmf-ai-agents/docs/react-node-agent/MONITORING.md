@@ -5,7 +5,7 @@ Apply migration 031 and restart API processes and worker schedulers. Open the Re
 | Surface | Evidence |
 |---|---|
 | Agent activity | LangGraph attempts with skill, message sequence, history count, answer length, citations, duration and outcome. API analyses and queued jobs include revision and identifiers. |
-| Agent Traceability | Match workflow_id, session_id and prompt_sequence with the prompt and saved messages above. Inspect reviewer outcome, action and decision if one exists. Repository calls carry request_id, revision, finding count and optional run_id. |
+| Flask requests | Match workflow_id, session_id and prompt_sequence with the prompt and saved messages above. Inspect reviewer outcome, action and decision if one exists. Repository calls carry request_id, revision, finding count and optional run_id. |
 | Agent tokens | All-time or workflow-scoped BMF and MiniLM calls for this role, grouped by provider with measured totals and missing reports. Inspect job timing separately. Use the existing ledger for document and Git indexing charges. |
 | System logs | The current Information, Debug, Error and Unknown selection filters the React/Node.js list. Export filtered evidence re-queries permissions and downloads the current page. No raw prompt, answer, source, diff, command output, credentials or action arguments are included. |
 | System status | Parser smoke test, timestamp of last worker poll for granted skills, scoped queue, expired leases and cleanup flags. A poll within five minutes is recent. This establishes scheduler activity only. Inspect actual outcomes for environment health. Existing database, retrieval and Git checks remain alongside it. |

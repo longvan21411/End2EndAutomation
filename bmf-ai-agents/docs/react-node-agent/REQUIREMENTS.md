@@ -58,7 +58,7 @@ Support keyboard navigation, responsive layout, refresh and deep links. Distingu
 | Existing view | Integration |
 |---|---|
 | Agent activity | Role, task, skill, sanitized input/output, duration and outcome per attempt |
-| Agent Traceability | Prompt to session, saved message, LangGraph steps, evidence, jobs, reviewer and approval state |
+| Flask requests | Prompt to session, saved message, LangGraph steps, evidence, jobs, reviewer and approval state |
 | Agent tokens | Distinct BMF calls, input and output tokens, separately identified embedding usage and drill-down |
 | System logs | Correlated real backend events, Information, Debug, Error and Unknown filters, restricted export |
 | System status | Actual database, retrieval, Git, parser, runner and queue health, last check and degraded reasons |

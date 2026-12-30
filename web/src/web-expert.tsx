@@ -17,7 +17,7 @@ export const webTabs = [
 ];
 export const webLink = () => new URLSearchParams(location.hash.slice(1));
 export function clearWebLink() {
-    if (webLink().has("react-node"))
+    if (webLink().has("react-node") || webLink().has("ui-ux"))
         history.replaceState(null, "", location.pathname + location.search);
 }
 type Profile = Directory["user"][number];

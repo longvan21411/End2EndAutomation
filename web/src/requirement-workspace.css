@@ -1,0 +1,98 @@
+.req {
+    overflow-wrap: anywhere;
+    padding-bottom: 4rem;
+}
+.req header,
+.req-actions,
+.req nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+.req header,
+.req-actions {
+    justify-content: space-between;
+}
+.req nav {
+    gap: 5px;
+    padding: 12px 0;
+    border-block: 1px solid var(--edge);
+}
+.req button {
+    white-space: normal;
+    height: auto;
+    min-height: 38px;
+    padding: 8px 12px;
+}
+.req button[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--surface);
+}
+.req label {
+    display: block;
+    font-weight: 500;
+    margin: 8px 0;
+}
+.req :is(select, textarea, input:not([type="checkbox"])) {
+    display: block;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--sub);
+    border-radius: 7px;
+    width: 100%;
+    max-width: 100%;
+    padding: 9px;
+    margin-top: 5px;
+    min-width: 0;
+}
+.req textarea {
+    min-height: 90px;
+    resize: vertical;
+}
+.req fieldset {
+    padding: 0;
+    border: none;
+    margin: 0;
+    min-width: 0;
+}
+.req :is(form, article, details) {
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    padding: 14px;
+    margin: 12px 0;
+    min-width: 0;
+}
+.req small {
+    display: block;
+    color: var(--sub);
+    margin-bottom: 10px;
+}
+.req summary {
+    cursor: pointer;
+}
+.req pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 50vh;
+    overflow: auto;
+}
+.req :focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 3px;
+}
+.req :is(button, form, label, article, details, select, textarea, input) {
+    max-width: 100%;
+    box-sizing: border-box;
+}
+.req input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+    accent-color: var(--accent);
+}
+.req [role="status"]:not(:empty) {
+    background: var(--tint);
+    padding: 10px;
+}

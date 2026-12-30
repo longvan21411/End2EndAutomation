@@ -4,7 +4,7 @@ import psycopg
 
 from .config import load_config
 from .rag.ingest import InvalidDocument, Options, Unavailable
-from .storage import documents
+from .storage import documents, requirement_sources
 from .storage.chat import Conflict, lock
 from .storage.database import connect
 
@@ -14,7 +14,18 @@ def reconcile(database, options):
         pending = db.execute("""SELECT document_id,owner_id FROM ai_documents d
             WHERE status IN ('indexing','deleting') OR EXISTS (
                 SELECT FROM ai_revision_cleanup c WHERE c.document_id=d.document_id)""").fetchall()
+        sources = db.execute("SELECT DISTINCT owner_id,project FROM ai_req_file_cleanup").fetchall()
     failures = 0
+    for source in sources:
+        try:
+            with connect(database) as db:
+                failures += int(
+                    not requirement_sources.cleanup(
+                        db, options, source["owner_id"], source["project"]
+                    )
+                )
+        except (Conflict, psycopg.Error):
+            failures += 1
     for entry in pending:
         owner, did = entry["owner_id"], entry["document_id"]
         try:

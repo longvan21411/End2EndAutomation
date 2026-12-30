@@ -1,0 +1,42 @@
+<!doctype html><title>Disposable conversation</title>
+<input data-testid="composer" id="draft" />
+<button data-testid="send" id="send">Send</button>
+<button data-testid="confirm" id="accept" hidden>Confirm</button>
+<button data-testid="retry" id="retry" hidden>Retry</button>
+<p data-testid="reply" id="reply"></p>
+<p data-testid="error" id="issue"></p>
+<script>
+    const broken = false;
+    draft.value = sessionStorage.getItem("draft") || "";
+    draft.oninput = () => sessionStorage.setItem("draft", draft.value);
+    if (broken) send.tabIndex = -1;
+    async function submit() {
+        if (!broken && send.disabled) return;
+        accept.hidden = true;
+        retry.hidden = true;
+        send.disabled = !broken;
+        issue.textContent = "";
+        try {
+            const result = await (
+                await fetch("/api/chat", { method: "POST" })
+            ).json();
+            if (!result.answer) throw Error();
+            reply.textContent = result.answer;
+        } catch {
+            if (!broken) {
+                issue.textContent = "Reply unavailable";
+                retry.hidden = false;
+            }
+        } finally {
+            send.disabled = false;
+        }
+    }
+    send.onclick = () => {
+        if (!draft.value && !broken) issue.textContent = "Enter text";
+        else accept.hidden = false;
+    };
+    accept.onclick = retry.onclick = submit;
+    draft.onkeydown = (e) => {
+        if (e.key === "Enter") submit();
+    };
+</script>

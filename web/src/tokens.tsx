@@ -68,7 +68,7 @@ type Navigate = (
     target:
         | "Chat"
         | "Agent activity"
-        | "Agent Traceability"
+        | "Flask Requests"
         | "System logs"
         | "Data Explorer",
     id: string,
@@ -335,9 +335,7 @@ function Breakdown({ data, navigate }: { data: Detail; navigate: Navigate }) {
                     </button>
                     {request && (
                         <button
-                            onClick={() =>
-                                navigate("Agent Traceability", request)
-                            }
+                            onClick={() => navigate("Flask Requests", request)}
                         >
                             View trace
                         </button>

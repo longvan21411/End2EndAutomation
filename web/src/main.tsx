@@ -6,7 +6,6 @@ import {
     ChartColumn,
     Plus,
     Library,
-    Activity,
     Route,
     Server,
     Logs,
@@ -53,17 +52,23 @@ import { SystemRegistry } from "./registry";
 import { Agents, type Catalog, type Directory } from "./agents";
 import "./style.css";
 
-const pages = {
+const workspacePages = {
     Documents: Library,
     "Agent Management": Bot,
-    "Agent activity": Activity,
-    "Agent Traceability": Route,
+    "Data Explorer": Database,
+};
+const monitoringPages = {
+    "Flask Requests": Route,
     "Agent tokens": ChartColumn,
     "System status": Server,
     "System logs": Logs,
-    "Data Explorer": Database,
 };
-type Page = "Chat" | keyof typeof pages;
+const pages = { ...workspacePages, ...monitoringPages };
+const groups = [
+    { title: "Workspace", items: workspacePages },
+    { title: "Monitoring", items: monitoringPages },
+];
+type Page = "Chat" | "Agent activity" | keyof typeof pages;
 const tabKey = "bmf.tab";
 const chatKey = "bmf.chat";
 const agentKey = "bmf.agent";
@@ -85,12 +90,19 @@ function Workspace({
     }, []);
     const [collapsed, setCollapsed] = useState(false);
     const [page, setPage] = useState<Page>(() => {
-        if (sessionStorage.getItem(tabKey) && webLink().has("react-node"))
+        if (
+            sessionStorage.getItem(tabKey) &&
+            (webLink().has("react-node") || webLink().has("ui-ux"))
+        )
             return "Agent Management";
-        const saved = sessionStorage.getItem(pageKey);
+        const previous = sessionStorage.getItem(pageKey);
+        const saved =
+            previous === "Agent Traceability" || previous === "Flask requests"
+                ? "Flask Requests"
+                : previous;
         return sessionStorage.getItem(tabKey) &&
             saved &&
-            Object.hasOwn(pages, saved)
+            (saved === "Agent activity" || Object.hasOwn(pages, saved))
             ? (saved as Page)
             : "Chat";
     });
@@ -263,7 +275,11 @@ function Workspace({
         });
     }
     function authorize(next: Page = "Chat") {
-        if (!connected && next === "Chat" && webLink().has("react-node"))
+        if (
+            !connected &&
+            next === "Chat" &&
+            (webLink().has("react-node") || webLink().has("ui-ux"))
+        )
             next = "Agent Management";
         if (connected) return true;
         setTarget(next);
@@ -347,7 +363,7 @@ function Workspace({
         setPage(next);
         setPanelState("loading");
         try {
-            if (next === "Agent Traceability") setTraceRefresh((n) => n + 1);
+            if (next === "Flask Requests") setTraceRefresh((n) => n + 1);
             if (next === "Data Explorer") setExplorerRefresh((n) => n + 1);
             if (next === "Agent Management") await loadDirectory();
             if (next === "Documents") await reloadDocs();
@@ -362,7 +378,10 @@ function Workspace({
     }
     useEffect(() => {
         function followLink() {
-            if (connected && webLink().has("react-node")) {
+            if (
+                connected &&
+                (webLink().has("react-node") || webLink().has("ui-ux"))
+            ) {
                 setJump("");
                 loadPage("Agent Management").catch((e) =>
                     setError(errorText(e)),
@@ -621,13 +640,19 @@ function Workspace({
     function attach() {
         if (authorize("Documents")) file.current?.click();
     }
+    const menuButton = useRef<HTMLButtonElement>(null);
+    function dismissMenu() {
+        setMenu(false);
+        requestAnimationFrame(() => menuButton.current?.focus());
+    }
     useEffect(() => {
+        if (!menu) return;
         function escape(e: KeyboardEvent) {
-            if (e.key === "Escape") setMenu(false);
+            if (e.key === "Escape") dismissMenu();
         }
         document.addEventListener("keydown", escape);
         return () => document.removeEventListener("keydown", escape);
-    }, []);
+    }, [menu]);
     const nav = useRef<HTMLElement>(null);
     useEffect(() => {
         if (menu) nav.current?.querySelector("button")?.focus();
@@ -648,16 +673,21 @@ function Workspace({
                         <button
                             aria-label="Dismiss navigation"
                             className="shade"
-                            onClick={() => setMenu(false)}
+                            onClick={dismissMenu}
                         />
                     )}
-                    <aside ref={nav} aria-label="Workspace">
+                    <aside
+                        ref={nav}
+                        id="workspace-sidebar"
+                        className="sidebar"
+                        aria-label="Workspace"
+                    >
                         <div className="brand">
                             <Mark /> BMF Agent
                             <button
                                 aria-label="Close menu"
                                 className="icon mobileOnly"
-                                onClick={() => setMenu(false)}
+                                onClick={dismissMenu}
                             >
                                 <X />
                             </button>
@@ -665,16 +695,33 @@ function Workspace({
                         <button className="new" onClick={fresh}>
                             <Plus /> New chat
                         </button>
-                        <nav>
-                            {Object.entries(pages).map(([name, Icon]) => (
-                                <button
-                                    className={name === page ? "active" : ""}
-                                    key={name}
-                                    onClick={() => navigate(name as Page)}
+                        <nav aria-label="Main navigation">
+                            {groups.map(({ title, items }) => (
+                                <div
+                                    key={title}
+                                    role="group"
+                                    aria-label={title}
                                 >
-                                    <Icon />
-                                    {name}
-                                </button>
+                                    <h3>{title}</h3>
+                                    {Object.entries(items).map(
+                                        ([name, Icon]) => (
+                                            <button
+                                                aria-current={
+                                                    name === page
+                                                        ? "page"
+                                                        : undefined
+                                                }
+                                                key={name}
+                                                onClick={() =>
+                                                    navigate(name as Page)
+                                                }
+                                            >
+                                                <Icon aria-hidden="true" />
+                                                {name}
+                                            </button>
+                                        ),
+                                    )}
+                                </div>
                             ))}
                         </nav>
                         <h3>Recent chats</h3>
@@ -690,11 +737,11 @@ function Workspace({
                                 <button
                                     key={s.session_id}
                                     disabled={!!busy}
-                                    className={
+                                    aria-current={
                                         s.session_id === session?.session_id &&
                                         page === "Chat"
-                                            ? "active"
-                                            : ""
+                                            ? "page"
+                                            : undefined
                                     }
                                     onClick={() => open(s)}
                                 >
@@ -725,6 +772,9 @@ function Workspace({
                         <header>
                             <button
                                 className="icon mobileOnly"
+                                ref={menuButton}
+                                aria-controls="workspace-sidebar"
+                                aria-expanded={menu}
                                 aria-label="Open menu"
                                 onClick={() => setMenu(true)}
                             >
@@ -732,6 +782,8 @@ function Workspace({
                             </button>
                             <button
                                 className="icon desktop"
+                                aria-controls="workspace-sidebar"
+                                aria-expanded={!collapsed}
                                 aria-label="Toggle sidebar"
                                 onClick={() => setCollapsed(!collapsed)}
                             >
@@ -917,13 +969,13 @@ function Workspace({
                                         />
                                     </ChatBoundary>
                                 )}
-                            {page === "Agent Traceability" &&
+                            {page === "Flask Requests" &&
                                 panelState === "ready" && (
                                     <ChatBoundary
                                         fallback={
                                             <p role="alert">
                                                 Could not display the trace.
-                                                Reopen Agent Traceability.
+                                                Reopen Flask Requests.
                                             </p>
                                         }
                                     >

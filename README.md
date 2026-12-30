@@ -179,7 +179,7 @@ The **Continuous Integration Gate (G1)** ([`.github/workflows/ci-gate-g1.yml`](.
 4. **Unit Tests**: Executes complete automated test suite (`python -m unittest discover -s tests -p "test_*.py"`).
 5. **Compliance Check (Trivy / OSV)**:
    - **Trivy**: Scans filesystem and dependencies for `HIGH` and `CRITICAL` vulnerabilities.
-   - **OSV-Scanner**: Scans `requirements.txt` against open-source vulnerability databases.
+   - **OSV-Scanner**: Scans the installed dependency tree of `requirements.txt` via a CycloneDX inventory. The inventory checks version constraints and verifies direct archive URLs and SHA-256 hashes against pip installation metadata.
    - Local command: `./scripts/compliance-check.sh`
 6. **Fail and Block**: If any test, linter, or compliance check fails, the gate fails and blocks PR merge into `main`.
 7. **Approve Merge**: When all quality, test, and compliance requirements pass, the gate issues the G1 Approval certificate and marks the PR ready for merge.

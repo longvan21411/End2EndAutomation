@@ -1,6 +1,6 @@
 # UI/UX Expert Agent requirements
 
-**Proposed only.** [Status](IMPLEMENTATION_STATUS.md) separates available services from work in this [plan](IMPLEMENTATION_PLAN.md). The product goal is to let an authorized project assistant explain an interface issue, show the evidence, preview an improvement and verify an approved change.
+**Target scope.** [Status](IMPLEMENTATION_STATUS.md) separates available services from work in this [plan](IMPLEMENTATION_PLAN.md). The product goal is to let an authorized project assistant explain an interface issue, show the evidence, preview an improvement and verify an approved change.
 
 ## User journeys
 
@@ -24,7 +24,7 @@
 
 ## Skill catalogue
 
-Each of these 24 **proposed** IDs becomes available only after its phase passes. Use the [phase index](IMPLEMENTATION_PLAN.md) for ownership. Keep one source-controlled manifest with purpose, input/output schema version, permission requirements, dependencies, limits, execution mode, audit policy and enabled state. Deny missing dependencies. Assignment of a review skill never implies access to a repository, worker, artifact, model, other project or write operation.
+Use the [register](IMPLEMENTATION_STATUS.md) to check availability across 24 planned skills. See the [evaluation and proposal guide](EVALUATION.md) for the bounded browser scenarios, visual comparisons and design handoff. Use the [phase index](IMPLEMENTATION_PLAN.md) for ownership. Keep one source-controlled manifest with purpose, input/output schema version, permission requirements, dependencies, limits, execution mode, audit policy and enabled state. Deny missing dependencies. Assignment of a review skill never implies access to a repository, worker, artifact, model, other project or write operation.
 
 | Phase | Skills |
 |---|---|
@@ -47,7 +47,7 @@ Prioritize blocked essential tasks without recovery as critical, major barriers 
 
 ## Management workspace
 
-Agent Management → System Agents → UI/UX Agent is the planned entry point. Keep Chat selection limited to authorized User Agents. Provide these navigable views with accessible names and stable scoped deep links.
+Agent Management → System Agents → UI/UX Agent is the entry point. Keep Chat selection limited to authorized User Agents. Provide these navigable views with accessible names and stable scoped deep links.
 
 | Views | User actions and real data |
 |---|---|

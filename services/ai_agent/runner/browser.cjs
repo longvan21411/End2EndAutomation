@@ -176,6 +176,12 @@ async function run() {
         timeout: 5000,
     });
     try {
+        if (api === "/inspect-v1" && client === "ui_ux")
+            return await require("./inspect.cjs")(
+                browser,
+                revision,
+                process.argv[5] || "inspect-v1",
+            );
         const map = await sourceMap();
         const cases = [];
         for (const trigger of manifest.triggers)

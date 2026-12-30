@@ -11,6 +11,7 @@ type View =
     | "tokens";
 type Props = {
     api: Api;
+    ui?: boolean;
     view: View;
     workflow?: string | null;
     levels?: string[];
@@ -27,6 +28,8 @@ type Item = {
     duration_ms?: number;
     workflow_id?: string;
     run_id?: string;
+    repository_id?: string;
+    ref?: string;
     sha?: string;
     embedding_tokens?: number;
     chunk_count?: number;
@@ -40,6 +43,8 @@ type Report = {
     total: number;
     items: Item[];
     parser?: string;
+    cost_usd?: number | null;
+    pending?: Record<string, number>;
     workers?: { skill: string; checked_at: string; recent: boolean }[];
     queue?: {
         skill: string;
@@ -50,6 +55,7 @@ type Report = {
     }[];
     usage?: {
         provider: string;
+        model?: string;
         calls: number;
         tokens: number | null;
         missing: number;
@@ -57,6 +63,14 @@ type Report = {
     }[];
 };
 export function WebMonitor(props: Props) {
+    return (
+        <>
+            <MonitorPanel {...props} />
+            <MonitorPanel {...props} ui />
+        </>
+    );
+}
+function MonitorPanel(props: Props) {
     const [open, toggle] = useState(false);
     return (
         <details
@@ -64,7 +78,7 @@ export function WebMonitor(props: Props) {
             onToggle={(e) => toggle(e.currentTarget.open)}
         >
             <summary>
-                React/Node.js ·{" "}
+                {props.ui ? "UI/UX" : "React/Node.js"} ·{" "}
                 {props.view === "documents"
                     ? "source freshness"
                     : props.view === "status"
@@ -92,6 +106,7 @@ function ReportView({
     levels,
     refresh,
     project: initial,
+    ui,
 }: Props) {
     const [project, choose] = useState(initial ?? ""),
         [offset, page] = useState(0),
@@ -102,13 +117,17 @@ function ReportView({
     const [focused, focus] = useState(!!workflow);
     const [exporting, lock] = useState(false);
     function fetchReport() {
-        return api.request<Report>("/react-node/monitor", "POST", {
-            view,
-            project,
-            workflow_id: focused ? workflow : undefined,
-            levels,
-            offset,
-        });
+        return api.request<Report>(
+            ui ? "/ui-ux/monitor" : "/react-node/monitor",
+            "POST",
+            {
+                view,
+                project,
+                workflow_id: focused ? workflow : undefined,
+                levels,
+                offset,
+            },
+        );
     }
     useEffect(() => {
         const revision = ++alive.current;
@@ -150,7 +169,9 @@ function ReportView({
                 ),
             );
             const a = document.createElement("a");
-            a.download = "bmf-react-node-logs.json";
+            a.download = ui
+                ? "bmf-ui-ux-logs.json"
+                : "bmf-react-node-logs.json";
             a.href = url;
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(url), 30000);
@@ -205,7 +226,7 @@ function ReportView({
                         disabled={exporting || !data.items.length}
                         onClick={download}
                     >
-                        Export filtered evidence
+                        {ui ? "Export UI/UX logs" : "Export filtered evidence"}
                     </button>
                 )}
             </div>
@@ -220,6 +241,22 @@ function ReportView({
                         {new Date(data.checked_at).toLocaleString()} ·{" "}
                         {data.total} records
                     </small>
+                    {ui && data.pending && (
+                        <>
+                            <p>
+                                {data.workers?.[0]?.recent
+                                    ? "Recent worker poll"
+                                    : "Worker unavailable or stale"}{" "}
+                                ·{" "}
+                                {data.workers?.[0]?.checked_at ??
+                                    "No poll recorded"}
+                            </p>
+                            <p>
+                                {data.pending.queued ?? 0} queued ·{" "}
+                                {data.pending.running ?? 0} running
+                            </p>
+                        </>
+                    )}
                     {data.parser && (
                         <>
                             <p>Parser · {data.parser}</p>
@@ -249,16 +286,23 @@ function ReportView({
                     {data.usage && (
                         <>
                             <p>
-                                All recorded calls in scope. Standalone compute
-                                has no model charge.
+                                {ui
+                                    ? "Estimated model cost · " +
+                                      (data.cost_usd == null
+                                          ? "Unknown"
+                                          : "$" + data.cost_usd)
+                                    : "All recorded calls in scope. Standalone compute has no model charge."}
                             </p>
                             {data.usage.length ? (
                                 data.usage.map((u) => (
-                                    <p key={u.provider}>
-                                        {u.provider} · {u.calls} calls ·{" "}
-                                        {u.tokens ?? "Unknown"} tokens ·{" "}
-                                        {u.missing} unreported · {u.errors}{" "}
-                                        errors
+                                    <p key={u.provider + u.model}>
+                                        {u.provider} {u.model} · {u.calls} calls
+                                        ·{" "}
+                                        {u.missing
+                                            ? "Unknown"
+                                            : (u.tokens ?? "Unknown")}{" "}
+                                        tokens · {u.missing} unreported ·{" "}
+                                        {u.errors} errors
                                     </p>
                                 ))
                             ) : (
@@ -289,6 +333,36 @@ function ReportView({
                                     {r.embedding_tokens ?? "Unknown"} embedding
                                     tokens
                                 </p>
+                            )}
+                            {ui && r.run_id && (
+                                <a
+                                    href={
+                                        "#" +
+                                        new URLSearchParams({
+                                            "ui-ux": "UI Audits",
+                                            project: data.project,
+                                            build:
+                                                r.repository_id + ":" + r.ref,
+                                            run: r.run_id,
+                                        })
+                                    }
+                                >
+                                    Inspect audit evidence
+                                </a>
+                            )}
+                            {ui && r.workflow_id && (
+                                <a
+                                    href={
+                                        "#" +
+                                        new URLSearchParams({
+                                            "ui-ux": "UI Audits",
+                                            project: data.project,
+                                            workflow: r.workflow_id,
+                                        })
+                                    }
+                                >
+                                    Plan a linked audit
+                                </a>
                             )}
                             <pre>{JSON.stringify(r, null, 2)}</pre>
                         </details>

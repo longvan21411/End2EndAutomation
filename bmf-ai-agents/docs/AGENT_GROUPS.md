@@ -1,6 +1,6 @@
 # Agent groups
 
-The [UI/UX Expert proposal](ui-ux-agent/REQUIREMENTS.md) reserves the planned internal role `ui_ux`. See the [register](ui-ux-agent/IMPLEMENTATION_STATUS.md) for implementation status.
+The [UI/UX specialist](ui-ux-agent/IMPLEMENTATION_STATUS.md) uses the internal role `ui_ux`. Assign `ui_review` explicitly to an enabled User Agent. Existing profiles retain their original grants. Configure [layout probes, UX tasks and design tools](ui-ux-agent/EVALUATION.md) separately. Chat advice alone cannot run inspections, approve baselines or export proposals.
 
 The [React/Node.js Expert register](react-node-agent/IMPLEMENTATION_STATUS.md) tracks the 24 registered skills and remaining roadmap work under `react_express`.
 
@@ -118,8 +118,22 @@ Keep Research with a source or Tool with chat enabled. Match each assigned docum
 | [React/Node.js](../../services/ai_agent/agents/system/react_express.py) | `react_express` | `react_express` | Review React UI, Node.js runtime and Express request handling |
 | [C#](../../services/ai_agent/agents/system/csharp.py) | `csharp` | `csharp` | Review C# types, async and lifetime behavior |
 | [C++](../../services/ai_agent/agents/system/cpp.py) | `cpp` | `cpp` | Review ownership, resource lifetime and build failures |
+| [UI/UX](../../services/ai_agent/agents/system/ui_ux.py) | `ui_ux` | `ui_ux` | Review interface design and usability |
+| [Requirement](../../services/ai_agent/agents/system/requirement.py) | `requirement` | `requirement` | Review requirements for clarity, consistency and testability |
 
 LangGraph calls the modules directly. [team.py](../../services/ai_agent/agents/team.py) keeps the original imports available. Keep role IDs stable for historical logs and token reports, and step names stable for checkpoint recovery. The `approval` step pauses for human input.
+
+### Requirement review
+
+In **Agent Management → User Agents**, edit an enabled project such as CFW. Select **Requirement → requirement_review**, assign accessible project documents, save and start a new chat with that User Agent. General, CFW and FLeaT receive no automatic grant. The default project policy requires document evidence. Profiles that separately permit chat can also review supplied text with document search off.
+
+Try “Review these requirements for Git access” to request a requirement review. “Explain Git requirements” stays with Git when authorized. The review can suggest wording and ask for missing evidence. It cannot approve changes, save requirements or run tools. Check **Agent activity** for the selected role and **Agent tokens** for usage. Remove the skill and save to revoke access. Start a new chat after changing the profile. See the [Requirement register](requirement-agent/IMPLEMENTATION_STATUS.md) for later capabilities.
+
+For [reviewed references](requirement-agent/KNOWLEDGE.md#phase-03-operating-guide), assign `requirement_search` or `requirement_summary` with Research → `knowledge`. These local actions keep source text out of BMF chat. Use a [project profile](requirement-agent/KNOWLEDGE.md#phase-04-project-profiles) to pin terms, decision authority and permitted reference revisions.
+
+For [private draft extraction](requirement-agent/EXTRACTION.md#phase-06-operating-guide), grant `requirement_extract` alongside `requirement_review` and Research → `knowledge`. This enables explicit API actions. Chat cannot publish or approve drafts.
+
+The [Requirement workspace API](requirement-agent/QUALITY.md#phase-09-conflict-reports) has separate grants for conflicts, questions, specifications and stories. Assign dependency analysis under the Requirement role for requirement graphs. The React/Node.js grant with the same name applies only to code. Before generating a specification, confirm that the named reviewer may see all selected evidence.
 
 ### React/Node.js review
 
@@ -184,6 +198,8 @@ The [dispatcher](../../services/ai_agent/agents/domains.py) chooses the earliest
 
 | Skill | Example prompt |
 | --- | --- |
+| `requirement_review` | Review this requirement for ambiguous acceptance conditions. |
+| `ui_review` | UI/UX critique of the checkout layout and feedback. |
 | `formula_review` | Why does my Excel XLOOKUP return #N/A? |
 | `git_review` | Explain this Git rebase conflict. |
 | `pipeline_review` | Which CI/CD pipeline stage failed in this log? |

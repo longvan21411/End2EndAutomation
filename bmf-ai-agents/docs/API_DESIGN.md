@@ -1,6 +1,8 @@
 # AI Agent HTTP contract
 
-The [UI/UX API proposal](ui-ux-agent/ARCHITECTURE.md#proposed-api) describes planned routes only.
+[Design knowledge import and search](ui-ux-agent/KNOWLEDGE.md) are available under `/api/ai-agent/agents/{identifier}/ui-ux/knowledge`. See [source inspection](ui-ux-agent/INSPECTION.md) and [accessibility audits and manual reviews](ui-ux-agent/ACCESSIBILITY.md) for additional operations. The [UI/UX evaluation guide](ui-ux-agent/EVALUATION.md) covers responsive and journey scenarios, visual baselines and sandboxed design previews.
+
+The [UI/UX workspace](ui-ux-agent/EVALUATION.md#management-workspace) provides scoped audit history, disposition and export. See [design decisions](ui-ux-agent/KNOWLEDGE.md#reviewed-project-decisions) and [monitoring](ui-ux-agent/ARCHITECTURE.md#monitoring-and-reporting) for project lessons and workflow correlation.
 
 Prefix `/api/ai-agent`. Phase 02 implements GET /status and POST /infer with [single-identity bearer access](BMF.md). Phase 03 adds [sessions and chat](CHAT.md). Phase 05 adds [document management and search](RAG.md). Phase 07 implements [workflows and approval](WORKFLOWS.md). Phase 08 adds [MCP discovery](MCP.md). Phase 09 adds [multi-agent probe questions](MULTI_AGENT.md) through POST /chat. Phase 10 serves the [web workspace](WEB.md) at /ai/. Renames use the approval workflow. Existing platform endpoints remain unchanged. See [architecture](ARCHITECTURE.md) and [storage](DATA_MODEL.md).
 

@@ -131,66 +131,86 @@ input {
     height: 100dvh;
     overflow: hidden;
 }
-aside {
-    overflow-y: auto;
-    width: 260px;
+.sidebar {
+    --hover: #22324d;
+    --sub: #a3b5d0;
+    background: linear-gradient(165deg, #162641, #101b30 50%);
+    color: #e0e8f6;
+    width: min(264px, 92vw);
     flex: none;
     display: flex;
     flex-direction: column;
-    background: #131e34;
-    color: #dae3f4;
-    padding: 22px 16px 16px;
-    --hover: #253451;
-    --sub: #b0bfdc;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #425678 transparent;
+    padding: 18px 14px max(12px, env(safe-area-inset-bottom));
 }
-.brand {
+.sidebar .brand {
     padding: 0 8px;
-    margin-bottom: 33px;
-    font-size: 21px;
-    letter-spacing: -0.75px;
+    margin-bottom: 20px;
+    font-size: 20px;
+    letter-spacing: -0.65px;
     color: white;
     font-weight: 650;
 }
-aside button {
+.sidebar button:not(.icon) {
     justify-content: start;
     width: 100%;
-    padding: 11px 13px;
-    gap: 13px;
+    min-height: 40px;
+    padding: 9px 13px;
+    gap: 12px;
     font-weight: 500;
+    text-align: left;
 }
-aside .new {
-    background: #566ff2;
+.sidebar button .lucide {
+    color: var(--sub);
+}
+.sidebar button:is(:hover, [aria-current], .new) .lucide {
+    color: inherit;
+}
+.sidebar button.new {
+    background: #435ed7;
+    box-shadow:
+        inset 0 1px 0 #ffffff30,
+        0 3px 10px #06122b44;
     color: white;
     font-weight: 600;
-    margin-bottom: 19px;
+    min-height: 44px;
 }
-aside .new:hover {
-    background: #465ede;
+.sidebar .new:hover {
+    background: #354fc2;
 }
-aside nav {
-    padding-bottom: 20px;
-    border-bottom: 1px solid #ffffff21;
-}
-aside .active {
-    background: var(--hover);
+.sidebar button[aria-current] {
+    background: #293e64;
+    box-shadow: inset 3px 0 #87b6ff;
     color: white;
+    font-weight: 600;
 }
-aside h3 {
-    color: #99abc9;
+.sidebar h3 {
+    color: var(--sub);
     font-size: 11px;
     text-transform: uppercase;
-    letter-spacing: 1.4px;
-    margin: 23px 13px 11px;
+    letter-spacing: 1.2px;
+    margin: 18px 13px 6px;
 }
-.recent {
-    flex: 1;
-    overflow: auto;
+.sidebar nav {
+    border-bottom: 1px solid #ffffff20;
+    padding-bottom: 14px;
+}
+.sidebar .recent {
+    flex: 1 0 64px;
+    overflow-y: auto;
+    scrollbar-width: thin;
     padding: 3px;
 }
-.recent p {
+.sidebar .recent p {
     font-size: 13px;
-    color: #acbad2;
-    margin: 0 11px;
+    color: #b7c6df;
+    margin: 0 10px;
+}
+.sidebar .recent button {
+    font-size: 13px;
 }
 .recent button span,
 header strong {
@@ -198,9 +218,22 @@ header strong {
     text-overflow: ellipsis;
     overflow: hidden;
 }
-.account {
-    border-top: 1px solid #ffffff21;
-    padding-top: 12px;
+.sidebar .account {
+    border-top: 1px solid #ffffff20;
+    padding-top: 10px;
+    margin-top: 8px;
+}
+.sidebar :focus-visible {
+    outline: 2px solid #a9d3ff;
+    outline-offset: 1px;
+}
+@media (max-height: 720px) {
+    .sidebar h3 {
+        margin-top: 10px;
+    }
+    .sidebar .brand {
+        margin-bottom: 12px;
+    }
 }
 main {
     flex: 1;
@@ -583,7 +616,7 @@ dialog .primary {
     }
 }
 @media (min-width: 801px) {
-    .collapsed aside {
+    .collapsed .sidebar {
         display: none;
     }
 }
@@ -592,16 +625,16 @@ dialog .primary {
         display: flex;
     }
     .desktop,
-    aside {
+    .sidebar {
         display: none;
     }
-    .mobile aside {
+    .mobile .sidebar {
         display: flex;
         position: fixed;
         inset: 0 auto 0 0;
         z-index: 3;
     }
-    .brand .icon {
+    .sidebar .brand .icon {
         margin-left: auto;
     }
     .shade {
@@ -1048,9 +1081,6 @@ dialog .primary {
 }
 .agent-grid dd {
     margin: 0 0 8px;
-}
-.recent {
-    min-height: 95px;
 }
 
 .agent-directory > p,

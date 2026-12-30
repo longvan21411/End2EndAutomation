@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { restoreActivity } from "./activity";
 
 const session = { session_id: "s", title: "Existing chat" };
 const question = { message_id: "q", role: "user", content: "Hello" };
@@ -84,9 +85,7 @@ test("interruption survives reopening and retry limit unlocks the composer", asy
             json: path.endsWith("/w") ? flow() : { items: [flow()] },
         });
     });
-    await page
-        .getByRole("button", { name: "Agent activity", exact: true })
-        .click();
+    await restoreActivity(page);
     await page.getByLabel("Filter workflows").selectOption("interrupted");
     await page
         .getByRole("button", { name: /Existing chat.*Interrupted/ })
@@ -195,7 +194,8 @@ for (const [name, path, empty] of [
                     : { json: { items: [] } },
             ),
         );
-        await page.getByRole("button", { name, exact: true }).click();
+        if (name === "Agent activity") await restoreActivity(page);
+        else await page.getByRole("button", { name, exact: true }).click();
         await expect(page.getByRole("alert")).toContainText(
             "Service unavailable",
         );
@@ -387,7 +387,7 @@ test("trace feed recovers and updates a pending workflow", async ({ page }) => {
             },
         });
     });
-    await page.getByRole("button", { name: "Agent Traceability" }).click();
+    await page.getByRole("button", { name: "Flask Requests" }).click();
     await expect(page.getByRole("alert")).toContainText("Storage unavailable");
     stage = 1;
     await page.getByRole("button", { name: "Try again" }).click();
@@ -445,9 +445,7 @@ test("activity inspects agent usage inline and follows the selected run to compl
                   },
         });
     });
-    await page
-        .getByRole("button", { name: "Agent activity", exact: true })
-        .click();
+    await restoreActivity(page);
     const panel = page.locator(".activity");
     await page.getByLabel("Filter workflows").selectOption("running");
     await expect(panel.locator(".row")).toHaveCount(1);

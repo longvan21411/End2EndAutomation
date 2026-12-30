@@ -1,0 +1,73 @@
+.ux-work {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    margin: 1rem 0;
+    line-height: 1.55;
+}
+.ux-work fieldset,
+.ux-work article,
+.ux-work aside {
+    min-width: 0;
+    max-width: 100%;
+    margin: 0.8rem 0;
+    padding: 1rem;
+    border: 1px solid #94a3b866;
+    border-radius: 12px;
+}
+.ux-work fieldset {
+    display: block;
+}
+.ux-work legend,
+.ux-work summary {
+    font-weight: 600;
+}
+.ux-work button,
+.ux-work input,
+.ux-work select,
+.ux-work img {
+    max-width: 100%;
+    white-space: normal;
+    margin: 0.25rem;
+}
+.ux-work label {
+    display: inline-flex;
+    vertical-align: middle;
+    flex-direction: column;
+    max-width: 100%;
+    font-size: 0.88rem;
+}
+.ux-work :focus-visible {
+    outline: 3px solid #2684ff;
+    outline-offset: 2px;
+}
+.ux-work summary {
+    cursor: pointer;
+    padding: 0.45rem 0;
+}
+.ux-work pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 26rem;
+    overflow: auto;
+}
+.ux-row {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    border-top: 1px solid #94a3b855;
+    padding: 0.5rem 0;
+}
+@media (max-width: 560px) {
+    .ux-work label {
+        display: flex;
+    }
+    .ux-work fieldset {
+        padding: 0.5rem;
+    }
+}
+.ux-work canvas {
+    max-width: 100%;
+}

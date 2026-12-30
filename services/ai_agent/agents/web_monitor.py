@@ -209,8 +209,9 @@ def report(db, owner, subject, profiles, config, q, repo_access):
          count(*) FILTER(WHERE cleanup_pending) cleanup_pending,
          count(*) FILTER(WHERE lease_until<now() OR (status='queued' AND deadline<now())) overdue
          FROM ai_agent_jobs WHERE owner_id=%s AND project=%s AND configuration_version=%s
-         AND (status IN ('queued','running') OR cleanup_pending) GROUP BY skill,status""",
-            (owner, project, agent.configuration_version),
+         AND skill=ANY(%s) AND (status IN ('queued','running') OR cleanup_pending)
+         GROUP BY skill,status""",
+            (owner, project, agent.configuration_version, agent.skills["react_express"]),
         ).fetchall()
     if q.view == "tokens":
         result["usage"] = usage(db, owner, project, q.workflow_id)

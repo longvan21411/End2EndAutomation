@@ -1,6 +1,6 @@
 # UI/UX Expert Agent architecture
 
-This is a target design. See [current evidence](IMPLEMENTATION_STATUS.md) and the [requirements](REQUIREMENTS.md). No new API, migration, grant or worker ships with this plan.
+This is a target design. See [current evidence](IMPLEMENTATION_STATUS.md) and the [requirements](REQUIREMENTS.md). The register identifies the implemented subset.
 
 ## Integration boundaries
 
@@ -71,3 +71,27 @@ Inspect [existing storage](../DATA_MODEL.md) before adding migrations. The follo
 Reuse existing job, action, trace, conversation and token records by ID. Use additive versioned migrations, test populated upgrades, rollback and restore in disposable storage. Do not change existing grants during migration. Deploy readers before producers and disable new work before rollback.
 
 PostgreSQL owns authorization and provenance. ChromaDB holds approved text embeddings with source ID, version, chunk, scope and embedding version. Keep public guidance separate from private collections. Publish only complete indexed versions. Invalidate retrieval immediately on deletion, then purge vectors, caches and dependent artifacts with retryable reconciliation. Store sanitized media in protected storage outside the web root. Serve through checked handles with private cache controls. Expired evidence is unavailable. Retain only permitted audit metadata under the configured retention policy.
+
+## Current source inspection
+
+See [inspection contracts and limits](INSPECTION.md). Migrations 033 and 034 implement scoped profile records and consolidated reports. POST carries the authorized repository, optional pinned revision and prior profile identity. No unrestricted history listing is exposed.
+
+The reviewed inspection scenario shares the existing job queue, lease and artifact digest. The job stores a profile ID, request correlation, build, observations and findings. Migration 035 keeps encrypted screenshots and masked references separately, keyed by an opaque handle and linked to the expiring job and profile. See [inspection permissions](INSPECTION.md#disposable-browser-inspection) and the [live verification gate](INSPECTION.md#live-verification-gate).
+
+The [accessibility scenario](ACCESSIBILITY.md) authorizes `ui_accessibility_audit` independently from media analysis. It stores a bounded automated report under the existing job digest. Manual reviews reside in `ai_ui_accessibility_reviews` with cascading job retention and server-derived attribution. The response joins those records outside the digested artifact. Neither the scenario nor manual review calls BMF.
+
+## Evaluation and proposal lifecycle
+
+[Responsive and journey probes](EVALUATION.md) reuse the job artifact for versioned matrices and ordered synthetic observations. Evidence is validated against fixed contracts on return. The runner never forwards synthetic chat submissions. All additional views are limited to the current skill grants.
+
+Migration 037 stores baseline decisions under a project, owner, repository and environment key. PostgreSQL serializes conditional append operations. The latest version identifies the baseline. Differences and overlays are transient and use only approved decrypted captures. Migration 038 stores immutable design versions and individual decisions. Preview rendering uses a fixed, network-disabled HTML template with separate digests for the specification and preview. Review and export revalidate access and provenance. The design service has no Git staging path.
+
+## Monitoring and reporting
+
+Open the UI/UX disclosure in Flask requests, System logs, Agent tokens, System status, Documents or Data Explorer. The retained Agent activity view uses the same disclosure and stays hidden in the sidebar. Use the Evidence project selector to narrow the report. When a workflow is in focus, clear Selected workflow only to include standalone audits. In System logs the current Information, Debug, Error and Unknown choices apply to the export. Export UI/UX logs rechecks access and downloads the current filtered page.
+
+POST `/api/ai-agent/ui-ux/monitor` with view (activity, trace, logs, tokens, status, documents or explorer), optional project, workflow_id, levels and offset. Reports include the check time. The scope is the caller and an enabled User Agent with ui_review. Documents additionally require design search, knowledge access and assigned source IDs. Browser results require current repository, revision, scenario, build and media grants. The report examines up to 200 recent job candidates and 200 specialist events. It returns 20 rows per page or 10 sources. Inspect audit evidence opens the scoped workspace. Explorer uses the same projection and does not expose arbitrary table reads.
+
+Use Plan a linked audit on a UI/UX workflow, then Start audit. Flask validates the optional X-AI-Workflow header against the caller, project and recorded UI/UX step. Replaying an operation cannot change its workflow. A standalone audit has no synthetic chat turn. Migration 041 adds nullable start time and workflow reference. The original submission request, step IDs, prompt sequence, message ID, job, result digest, findings count, review decisions and queue times correlate the evidence. Job duration excludes queue time. Older jobs without start times lack execution duration. Polls older than five minutes are stale.
+
+Usage comes from provider and local ledger records. A workflow reference never adds another call. Project totals include chat calls and authorized vision requests from retained jobs in the report window. Document indexing stays separate. When no model calls were recorded the cost is zero. If a rate or usage is missing the estimate is unknown. To supply current USD rates set AI_UI_MODEL_RATES to a JSON object keyed by exact BMF deployment name with a two-number array of input and output rates per million tokens. This estimates usage at configured rates, without reconstructing historical invoices.

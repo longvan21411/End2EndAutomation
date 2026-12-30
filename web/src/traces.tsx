@@ -368,7 +368,7 @@ export function TracePanel({
         <section className="page traces">
             <WebMonitor view="trace" api={api} workflow={focus?.workflow_id} />
             <div className="split">
-                <h2>Flask requests</h2>
+                <h2>Flask Requests</h2>
                 <button className="outline" onClick={() => setLive(!live)}>
                     {live ? (
                         <>

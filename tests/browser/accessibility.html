@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Message draft · Accessibility walkthrough</title>
+        <style>
+            body {
+                background: white;
+                color: #202020;
+                font: 16px sans-serif;
+                margin: 3rem;
+            }
+            main {
+                max-width: 40rem;
+            }
+            input,
+            button {
+                font: inherit;
+                padding: 0.6rem;
+            }
+            :focus-visible {
+                outline: 3px solid #005abc;
+                outline-offset: 3px;
+            }
+            #hint {
+                color: #767676;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>Message draft</h1>
+            <p id="hint">Preview your message before sending.</p>
+            <label for="draft">Message</label>
+            <input id="draft" data-testid="composer" aria-describedby="error" />
+            <button type="button" data-testid="send">Preview</button>
+            <p role="alert" id="error" data-testid="error"></p>
+            <p role="status" data-testid="reply"></p>
+            <dialog aria-labelledby="title">
+                <h2 id="title">Draft preview</h2>
+                <p>Nothing has been sent.</p>
+                <button type="button" autofocus>Close</button>
+            </dialog>
+        </main>
+        <script>
+            const input = document.querySelector("input");
+            const dialog = document.querySelector("dialog");
+            const error = document.querySelector("#error");
+            const reply = document.querySelector("[role=status]");
+            const preview = document.querySelector("button");
+            preview.onclick = () => {
+                if (!input.value.trim()) {
+                    input.setAttribute("aria-invalid", "true");
+                    error.textContent = "Enter a message to preview.";
+                    input.focus();
+                    return;
+                }
+                input.removeAttribute("aria-invalid");
+                error.textContent = "";
+                dialog.showModal();
+            };
+            dialog.querySelector("button").onclick = () => dialog.close();
+            dialog.onclose = () => {
+                preview.focus();
+                setTimeout(() => {
+                    reply.textContent = "Preview closed. Draft retained.";
+                }, 150);
+            };
+        </script>
+    </body>
+</html>

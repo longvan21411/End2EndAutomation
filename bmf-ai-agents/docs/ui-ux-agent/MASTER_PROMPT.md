@@ -1,6 +1,6 @@
 # UI/UX Expert Agent short prompts
 
-Use from the repository root. “UI/UX Agent”, “UI UX Agent” and “UI/UX Expert Agent” use this roadmap only. Proposed role ID is `ui_ux`.
+Use from the repository root. “UI/UX Agent”, “UI UX Agent” and “UI/UX Expert Agent” use this roadmap only. The registered role ID is `ui_ux`.
 
 | Prompt | Action |
 |---|---|

@@ -182,6 +182,9 @@ def save(db, project, owner, p, skills, adapter):
                 "DELETE FROM ai_agent_project_profiles WHERE repository_id=%s", (p.repository_id,)
             )
             db.execute(
+                "DELETE FROM ai_ui_project_profiles WHERE repository_id=%s", (p.repository_id,)
+            )
+            db.execute(
                 "DELETE FROM ai_git_sync_schedules WHERE repository_id=%s", (p.repository_id,)
             )
             db.execute("DELETE FROM ai_git_branches WHERE repository_id=%s", (p.repository_id,))

@@ -113,7 +113,7 @@ class PostgresTests(unittest.TestCase):
         from services.ai_agent.agents.registry import CFW, CORE
 
         catalog = self.client.get(BASE + "/agents", headers=ALICE).json
-        self.assertEqual(len(catalog["system"]), 13)
+        self.assertEqual(len(catalog["system"]), 15)
         self.assertEqual(
             [(a["id"], a["name"]) for a in catalog["user"]],
             [("general", "General Assistant"), ("cfw", "CFW Agent"), ("fleat", "FLeaT Agent")],
@@ -255,6 +255,41 @@ class PostgresTests(unittest.TestCase):
             {k: r["required_skills"] for k, r in roles.items() if r["required_skills"]}, CORE
         )
         self.assertEqual(roles["research"]["project_skills"], ["knowledge", "repository"])
+        self.assertEqual(
+            roles["requirement"]["project_skills"],
+            [
+                "acceptance_criteria_generate",
+                "ambiguity_detection",
+                "change_impact_analysis",
+                "change_request_generate",
+                "completeness_analysis",
+                "conflict_detection",
+                "consistency_check",
+                "coverage_analysis",
+                "dependency_analysis",
+                "duplicate_detection",
+                "gap_analysis",
+                "implementation_compliance",
+                "requirement_clarification",
+                "requirement_classify",
+                "requirement_compare",
+                "requirement_extract",
+                "requirement_generate",
+                "requirement_linking",
+                "requirement_normalize",
+                "requirement_report",
+                "requirement_review",
+                "requirement_search",
+                "requirement_summary",
+                "srs_generate",
+                "test_case_generate",
+                "test_coverage_analysis",
+                "test_scenario_generate",
+                "testability_analysis",
+                "traceability_analysis",
+                "user_story_generate",
+            ],
+        )
         self.assertEqual(
             roles["react_express"]["project_skills"],
             [

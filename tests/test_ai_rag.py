@@ -148,6 +148,7 @@ class Integration(unittest.TestCase):
             profile = CFW.model_dump(mode="json")
             profile["documents"] = [docs[0]["document_id"]]
             profile["skills"]["git"] = ["git_review"]
+            profile["skills"]["requirement"] = ["requirement_review"]
             app.config["AI_AGENT_ADMINS"] = "alice"
             invalid = {
                 **profile,
@@ -169,7 +170,9 @@ class Integration(unittest.TestCase):
             self.assertEqual(ids[docs[0]["document_id"]], ["cfw"])
             self.assertEqual(ids[docs[1]["document_id"]], [])
             invoke = self.factory.return_value.invoke
-            invoke.return_value = AIMessage(content="Approved [1].")
+            invoke.return_value = AIMessage(
+                content="Approved [1].", usage_metadata=test_ai_chat.USAGE
+            )
             for user in (ALICE, BOB):
                 for path in ("/agents", "/agents/management"):
                     catalog = self.client.get(BASE + path, headers=user).json
@@ -196,9 +199,33 @@ class Integration(unittest.TestCase):
                 )
                 self.assertEqual(git_reply.status_code, 200, git_reply.text)
                 self.assertEqual([c["document_id"] for c in git_reply.json["citations"]], ids)
-            self.assertEqual(invoke.call_count, 2)
+                headers = {**user, "Idempotency-Key": "cfw-requirement-" + sid}
+                body = {"message": "Review requirement: CFW release status", "session_id": sid}
+                review = self.client.post(BASE + "/chat", headers=headers, json=body)
+                self.assertEqual(review.status_code, 200, review.text)
+                self.assertEqual([c["document_id"] for c in review.json["citations"]], ids)
+                replay = self.client.post(BASE + "/chat", headers=headers, json=body)
+                self.assertEqual(replay.json, review.json)
+                detail = self.client.get(
+                    BASE + "/tokens/workflows/" + review.json["workflow_id"], headers=user
+                ).json
+                self.assertEqual(
+                    [event["role"] for event in detail["events"]],
+                    ["planner", "requirement", "reviewer", "response"],
+                )
+                self.assertEqual(
+                    [
+                        (r["agent_role"], r["total_tokens"])
+                        for r in detail["rows"]
+                        if r["usage_source"] == "provider"
+                    ],
+                    [("requirement", 10)] if user == ALICE else [],
+                )
+            self.assertEqual(invoke.call_count, 3)
+            self.factory.return_value.bind_tools.assert_not_called()
+            self.assertIn("Git specialist", invoke.call_args_list[1].args[0][0].content)
             messages = invoke.call_args.args[0]
-            self.assertIn("Git specialist", messages[0].content)
+            self.assertIn("Requirement specialist", messages[0].content)
             self.assertIn(CFW.instructions, messages[0].content)
             self.assertIn("approved", messages[-1].content)
             self.assertNotIn("private", messages[-1].content)

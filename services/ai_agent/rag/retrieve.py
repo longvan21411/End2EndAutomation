@@ -4,7 +4,7 @@ import re
 from observability import ai
 
 from ..storage.documents import ACCESS, revision_key
-from . import official
+from . import design, official
 from .embeddings import Chroma, embed
 
 MISSING = "I couldn't find sufficient evidence in the accessible documents."
@@ -35,29 +35,51 @@ def search(
     *,
     documents=None,
     official_question=None,
+    design_agent=None,
+    namespace="both",
+    design_question=None,
 ):
-    active = db.execute(
-        f"""SELECT document_id,scope,revision,source,s.publisher,s.version,s.retired_at
-        FROM ai_documents LEFT JOIN ai_official_sources s USING(document_id,revision)
-        WHERE {ACCESS} AND revision>0""",
-        (owner, repo),
-    ).fetchall()
-    if documents is not None:
-        active = [r for r in active if r["document_id"] in documents]
-    if source != "documents":
-        active = [r for r in active if r["scope"] == source]
     selected = None
-    if official_question:
-        selected, notice = official.select(
-            official_question, [r for r in active if r["publisher"] and not r["retired_at"]]
+    if design_agent is not None:
+        if not design.permitted(design_agent):
+            return SearchResults(notice=MISSING)
+        selected = design_rows(db, owner, design_agent, options.version)
+        selected, notice = design.select(
+            selected, design_agent, namespace, design_question or query
         )
-        if notice:
-            return SearchResults(notice=notice)
+        if notice or not selected:
+            return SearchResults(notice=notice or MISSING)
+    else:
+        active = db.execute(
+            f"""SELECT document_id,scope,revision,source,s.publisher,s.version,s.retired_at
+            FROM ai_documents LEFT JOIN ai_official_sources s USING(document_id,revision)
+            WHERE {ACCESS} AND revision>0""",
+            (owner, repo),
+        ).fetchall()
+        if documents is not None:
+            active = [r for r in active if r["document_id"] in documents]
+        if source != "documents":
+            active = [r for r in active if r["scope"] == source]
+        if official_question:
+            selected, notice = official.select(
+                official_question, [r for r in active if r["publisher"] and not r["retired_at"]]
+            )
+            if notice:
+                return SearchResults(notice=notice)
     active = (
         selected
         if selected is not None
         else [r for r in active if not r["source"].startswith("official/")]
     )
+    result = rank(db, options, owner, repo, query, k, active, published=selected is not None)
+    if design_agent is not None:
+        refs = [hit["citation"] for hit in result]
+        if not refs or visible(db, owner, False, refs, design_agent) != refs:
+            return SearchResults(notice=MISSING)
+    return result
+
+
+def rank(db, options, owner, repo, query, k, active, *, published):
     if not active:
         return SearchResults()
     vector = embed([query])[0]
@@ -71,7 +93,7 @@ def search(
                 if 0 <= d <= options.max_distance:
                     distances[vid] = d
     if not distances:
-        return SearchResults((), len(vector), candidates, MISSING if selected else None)
+        return SearchResults((), len(vector), candidates, MISSING if published else None)
     rows = db.execute(
         f"""SELECT vector_id,excerpt,source,document_id,revision,locator,ordinal
         FROM ai_chunks JOIN ai_documents USING(document_id,revision)
@@ -80,7 +102,7 @@ def search(
     ).fetchall()
     permitted = {(r["document_id"], r["revision"]) for r in active}
     rows = [r for r in rows if (r["document_id"], r["revision"]) in permitted]
-    if selected is not None:
+    if published:
         # Recheck publication after the external vector query.
         live = {
             (r["document_id"], r["revision"])
@@ -118,7 +140,8 @@ def visible(db, owner, repo, citations, agent=None):
     if not citations:
         return []
     rows = db.execute(
-        f"""SELECT document_id,revision,scope,source,publisher,version,url,section,retired_at
+        f"""SELECT document_id,revision,scope,source,publisher,version,url,section,retired_at,
+               design,retrieved_at
         FROM ai_documents LEFT JOIN ai_official_sources USING(document_id,revision)
         WHERE {ACCESS} AND document_id=ANY(%s::uuid[])""",
         (owner, repo, [c["document_id"] for c in citations]),
@@ -139,6 +162,18 @@ def visible(db, owner, repo, citations, agent=None):
             return False
         if not row["source"].startswith("official/"):
             return "official" not in c
+        if row["publisher"] == "requirement":
+            # Local-only references never authorize a chat or historical model citation.
+            return False
+        if row["design"]:
+            expected = {k: row[k] for k in ("publisher", "version", "url", "section", "design")}
+            return (
+                not row["retired_at"]
+                and design.allowed(row, agent)
+                and design.fresh(row)
+                and c.get("source") == row["source"]
+                and c.get("official") == expected
+            )
         return (
             row["publisher"]
             and not row["retired_at"]
@@ -174,3 +209,16 @@ def ground(result, matches):
         result["citations"] = []
     else:
         result["citations"] = [{"reference": i, **matches[i - 1]["citation"]} for i in refs]
+
+
+def design_rows(db, owner, design_agent, version):
+    return db.execute(
+        f"""SELECT document_id,scope,revision,source,s.publisher,s.version,s.design,
+                s.retrieved_at,
+                s.retired_at,(SELECT count(*) FROM ai_chunks c WHERE c.document_id=d.document_id
+                AND c.revision=d.revision AND c.version=%s)=d.chunk_count
+                AND d.chunk_count>0 AS indexed
+                FROM ai_documents d JOIN ai_official_sources s USING(document_id,revision)
+                WHERE {ACCESS} AND s.design IS NOT NULL AND document_id=ANY(%s::uuid[])""",
+        (version, owner, False, list(design_agent.documents)),
+    ).fetchall()

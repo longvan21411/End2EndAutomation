@@ -49,6 +49,7 @@ def chat_catalog(db, owner, repo, agents):
     if ids:
         rows = db.execute(
             f"""SELECT document_id,scope FROM ai_documents WHERE {documents.ACCESS}
+            AND source NOT LIKE 'official/requirements/%%'
             AND revision>0 AND document_id=ANY(%s::uuid[])""",
             (owner, repo, list(ids)),
         )
@@ -85,9 +86,13 @@ def validate_change(db, raw, owner, repo, change, creating):
     added = set(agent.documents) - (set(current[0].documents) if current else set())
     if agent.documents:
         rows = db.execute(
-            f"""SELECT document_id,scope FROM ai_documents WHERE {documents.ACCESS}
+            f"""SELECT document_id,scope FROM ai_documents
+            LEFT JOIN ai_official_sources s USING(document_id,revision)
+            WHERE {documents.ACCESS}
+            AND (source NOT LIKE 'official/requirements/%%' OR
+                 (s.requirement->>'project'=%s AND s.retired_at IS NULL AND status='ready'))
             AND revision>0 AND document_id=ANY(%s::uuid[])""",
-            (owner, repo, agent.documents),
+            (owner, repo, agent.id, agent.documents),
         ).fetchall()
         if added - {r["document_id"] for r in rows}:
             raise PermissionError

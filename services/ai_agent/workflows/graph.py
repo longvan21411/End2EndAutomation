@@ -177,6 +177,8 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                     history,
                     partial(lookup, official_question=payload.message)
                     if task.role == "react_express"
+                    else partial(lookup, design_question=payload.message)
+                    if task.role == "ui_ux"
                     else lookup,
                     invoke,
                     workflow_id=wid,
@@ -190,7 +192,10 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
                 raise TimeoutError
             if result.status != "success":
                 raise ContractFailure
-            stage(result.data.model_dump(exclude_unset=True))
+            draft = result.data.model_dump(exclude_unset=True)
+            if task.role == "requirement" and row.get("requirement_profile"):
+                draft["retrieval"]["requirement_profile"] = row["requirement_profile"]
+            stage(draft)
         result = row["draft"]
         return {
             "evidence": result.get("citations", []),

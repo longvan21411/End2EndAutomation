@@ -1,5 +1,18 @@
 import { test, expect, type Page } from "@playwright/test";
+import { restoreActivity } from "./activity";
 
+test("workspace navigation hides Agent activity", async ({ page }) => {
+    await page.goto("/ai/");
+    const nav = page.getByRole("navigation");
+    await expect(
+        nav.getByRole("button", { name: "Agent Management" }),
+    ).toBeVisible();
+    await expect(
+        nav.getByRole("button", { name: "Agent activity" }),
+    ).toHaveCount(0);
+});
+
+const systemRoleCount = 15;
 const button = (page: Page, name: string) =>
     page.getByRole("button", { name, exact: true });
 async function downloadLog(page: Page, label: string, kind: string) {
@@ -75,7 +88,7 @@ test("document, cited answer, activity, approval and session lifecycle", async (
     await page.getByText("Agent activity · completed").click();
     await expect(page.getByText(/research · research/)).toBeVisible();
     await rename(page, "Draft");
-    await button(page, "Agent activity").click();
+    await restoreActivity(page);
     const probe = page.locator(".activity .row").filter({
         has: page.locator(".activity-prompt", {
             hasText:
@@ -95,7 +108,7 @@ test("document, cited answer, activity, approval and session lifecycle", async (
     ]);
     await probe.click();
     const agents = page.getByLabel("Agents for this message");
-    await expect(agents.locator("li")).toHaveCount(13);
+    await expect(agents.locator("li")).toHaveCount(systemRoleCount);
     await expect(
         agents.locator("li").filter({ hasText: "API Agent" }),
     ).toContainText("Completed");
@@ -135,7 +148,7 @@ test("document, cited answer, activity, approval and session lifecycle", async (
     await expect(page.getByText("Action rejected.")).toBeVisible();
     await rename(page, "Launch");
     await button(page, "New chat").click();
-    await button(page, "Agent activity").click();
+    await restoreActivity(page);
     await page.getByRole("button", { name: /awaiting approval/ }).click();
     await button(page, "Approve").click();
     await expect(page.locator("header strong")).toHaveText("Launch");
@@ -275,7 +288,7 @@ test("trace a real Flask request, persistence and LangGraph events", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
-    await button(page, "Agent Traceability").click();
+    await button(page, "Flask Requests").click();
     const field = page.getByLabel("Trace a new prompt");
     await field.fill("Check all three live probes now");
     const chat = page.waitForResponse((r) => r.url().endsWith("/chat"));
@@ -515,7 +528,8 @@ test("Agent tokens connects chat to role, exports and stored usage", async ({
     await expect(panel).toContainText("0 tokens");
     await expect(panel.getByLabel("Recorded LangGraph path")).toBeVisible();
     await button(page, "Back to dashboard").click();
-    await expect(panel.locator("tbody tr")).toHaveCount(13);
+    await expect(panel.locator("tbody tr")).toHaveCount(systemRoleCount);
+    await expect(button(page, "Requirement details")).toBeVisible();
     await panel.getByLabel("Date range (UTC)").selectOption("All time");
     await button(page, "Planner details").click();
     await expect(panel).toContainText("Planner agent");
@@ -541,7 +555,7 @@ test("Agent tokens connects chat to role, exports and stored usage", async ({
     await button(page, "Combined overview").click();
     await expect(panel).toContainText("Local embeddings");
     await page.setViewportSize({ width: 375, height: 740 });
-    await expect(panel.locator("tbody tr")).toHaveCount(26);
+    await expect(panel.locator("tbody tr")).toHaveCount(2 * systemRoleCount);
     expect(
         await panel.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThan(2);
@@ -685,7 +699,9 @@ test("agent selection isolates chats and survives refresh", async ({
     await login(page, process.env.TEST_ACCESS!);
     await button(page, "Agent Management").click();
     await button(page, "System Agents").click();
-    await expect(page.locator(".agent-grid article")).toHaveCount(13);
+    await expect(page.locator(".agent-grid article")).toHaveCount(
+        systemRoleCount,
+    );
     for (const name of [
         "Excel",
         "Git",
@@ -693,6 +709,8 @@ test("agent selection isolates chats and survives refresh", async ({
         ".NET",
         "React/Node.js",
         "C#",
+        "UI/UX",
+        "Requirement",
         "C++",
     ]) {
         await expect(
@@ -820,6 +838,10 @@ test("authorized agent editing, persisted status and workflow history", async ({
     await expect(route).not.toContainText("Git");
     await page.getByLabel("git_review", { exact: true }).check();
     await expect(git).toBeChecked();
+    const review = page.getByLabel("requirement_review", { exact: true });
+    await expect(review).not.toBeChecked();
+    await review.check();
+    await expect(route).toContainText("Requirement");
     const apiRole = page.getByLabel("Enable API role");
     await apiRole.check();
     await button(page, "Save agent").click();
@@ -831,6 +853,9 @@ test("authorized agent editing, persisted status and workflow history", async ({
     await expect(page.locator(".workflow-preview")).toContainText("ChromaDB");
     await page.getByText("Review configuration").click();
     await expect(page.locator(".agent-preview")).toContainText("git_review");
+    await expect(page.locator(".agent-preview")).toContainText(
+        "requirement_review",
+    );
     await expect(page.locator(".profile-preview")).toContainText(
         "Project Demo",
     );
@@ -1035,7 +1060,7 @@ test("Playground runs a private draft and saved profile without publishing chang
     await expect(
         page.locator(".agent-detail > .agent-monitor"),
     ).not.toContainText("Show project requirements");
-    await button(page, "Agent activity").click();
+    await restoreActivity(page);
     await expect(
         page
             .locator(".activity .row")
@@ -1379,7 +1404,7 @@ test("Git committed file in a project chat", async ({ page }) => {
     await expect(evidence).toContainText("demo.py · demo");
     const impactResponse = await impactRequest;
     const wid = (await impactResponse.json()).workflow_id;
-    await button(page, "Agent activity").click();
+    await restoreActivity(page);
     await page
         .locator(".activity .row")
         .filter({ hasText: "/git impact_analysis" })
@@ -1388,7 +1413,7 @@ test("Git committed file in a project chat", async ({ page }) => {
     await expect(page.locator(".activity")).toContainText(
         "Git · git_impact_analysis",
     );
-    await button(page, "Agent Traceability").click();
+    await button(page, "Flask Requests").click();
     await page
         .getByLabel("Search traces")
         .fill(impactResponse.headers()["x-request-id"]);
@@ -1434,14 +1459,15 @@ test("React monitoring queries each dashboard surface", async ({ page }) => {
     await login(page, process.env.TEST_ACCESS!);
     for (const [name, view] of Object.entries({
         "Agent activity": "activity",
-        "Agent Traceability": "trace",
+        "Flask Requests": "trace",
         "Agent tokens": "tokens",
         "System status": "status",
         Documents: "documents",
         "Data Explorer": "explorer",
         "System logs": "logs",
     })) {
-        await button(page, name).click();
+        if (view === "activity") await restoreActivity(page);
+        else await button(page, name).click();
         const panel = page.locator(".web-monitor").first();
         const response = page.waitForResponse(
             (r) =>
@@ -1578,4 +1604,49 @@ test("React expert staging requires an explicit decision after inspecting the di
     await expect(review).toContainText("verified");
     expect(decisions).toEqual([{ choice: "approve", digest: "seal" }]);
     await expect(button(page, "Approve private staging")).toHaveCount(0);
+});
+test("sidebar restores Flask Requests and returns mobile focus", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    const sidebar = page.getByRole("complementary", { name: "Workspace" });
+    const monitoring = sidebar.getByRole("group", { name: "Monitoring" });
+    const requests = monitoring.getByRole("button", {
+        name: "Flask Requests",
+        exact: true,
+    });
+    await expect(
+        sidebar.getByRole("group", { name: "Workspace" }),
+    ).toContainText("Data Explorer");
+    await requests.click();
+    await expect(requests).toHaveAttribute("aria-current", "page");
+    await expect(
+        page.getByRole("heading", { name: "Flask Requests", exact: true }),
+    ).toBeVisible();
+    for (const previous of ["Agent Traceability", "Flask requests"]) {
+        await page.evaluate(
+            (name) => sessionStorage.setItem("bmf.page", name),
+            previous,
+        );
+        await page.reload();
+        await expect(requests).toHaveAttribute("aria-current", "page");
+        await expect(page.locator("header strong")).toHaveText(
+            "Flask Requests",
+        );
+    }
+    await button(page, "Toggle sidebar").click();
+    await expect(sidebar).toBeHidden();
+    await button(page, "Toggle sidebar").click();
+    await expect(requests).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 640 });
+    const open = button(page, "Open menu");
+    await open.click();
+    await expect(button(page, "Close menu")).toBeFocused();
+    await expect(requests).toBeVisible();
+    expect(
+        await sidebar.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBeTruthy();
+    await page.keyboard.press("Escape");
+    await expect(open).toBeFocused();
+    await expect(sidebar).toBeHidden();
 });

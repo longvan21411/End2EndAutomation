@@ -49,6 +49,16 @@ def main():
         AI_AGENT_APPROVERS="browser",
         BMF_OPTIONS={},
     )
+    if os.getenv("RUN_REQUIREMENT_WORKSPACE"):
+        from services.ai_agent.agents import registry
+        from services.ai_agent.agents.system import requirement
+
+        profiles = []
+        for agent in (registry.CFW, registry.FLEAT):
+            profile = agent.model_dump(mode="json")
+            profile["skills"]["requirement"] = sorted(requirement.SKILLS)
+            profiles.append(profile)
+        app.config["AI_USER_AGENTS"] = json.dumps(profiles)
     # The full suite drives many independent sessions through one test account.
     app.extensions["ai_limit"] = RateLimit(600)
     with make_server("127.0.0.1", 0, app, threaded=True) as server:

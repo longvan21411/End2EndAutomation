@@ -122,12 +122,28 @@ export function service(tab: string, expired: () => void) {
         const requestId = response.headers.get("X-Request-ID");
         if (requestId) onRequestId?.(requestId);
         if (response.status === 204) return undefined as T;
+        if (
+            response.ok &&
+            path.endsWith("/requirements/export") &&
+            response.headers
+                .get("Content-Disposition")
+                ?.startsWith("attachment;")
+        )
+            return (await response.blob()) as T;
         const body = await response.json().catch(() => null);
         if (!response.ok || !body) {
             if (response.status === 401) {
                 if (!token) expired();
                 throw Error("Access denied. Check your individual token.");
             }
+            if (path.includes("/requirements/"))
+                throw Object.assign(
+                    new Error(
+                        body?.error?.message ||
+                            "Unable to load the requirement record.",
+                    ),
+                    { status: response.status },
+                );
             if (response.status === 403 && body?.error?.code !== "agent_denied")
                 throw Error(
                     "Access denied. This action requires additional permissions.",
