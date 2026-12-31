@@ -114,7 +114,7 @@ def connect_components(files, links, limits):
                     limits.add("unresolved_component")
 
 
-def build(snapshot, skill):
+def build(snapshot, skill, *, include_routes=False):
     contract = skill == react_express.CONTRACT
     server = skill in react_express.NODE or contract
     trees = {}
@@ -211,7 +211,14 @@ def build(snapshot, skill):
             imports = {path: files[path].pop("imports") for path in trees}
             backend = snapshot.agent.can("react_express", node_analysis.ROUTES)
             report = api_contract.analyze(
-                trees, imports, metadata, target, limits, deadline, backend
+                trees,
+                imports,
+                metadata,
+                target,
+                limits,
+                deadline,
+                backend,
+                include_routes=include_routes,
             )
             result.update(report)
             if not backend:

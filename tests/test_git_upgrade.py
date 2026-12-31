@@ -65,6 +65,14 @@ class Upgrade(unittest.TestCase):
             database.migrate(target)
             for dbname in (name, saved):
                 with database.connect({**target, "dbname": dbname}) as db:
+                    if dbname == name:
+                        self.assertEqual(
+                            db.execute(
+                                "SELECT project_revision FROM ai_sessions WHERE session_id=%s",
+                                (sid,),
+                            ).fetchone()["project_revision"],
+                            0,
+                        )
                     row = db.execute(
                         """SELECT title,agent_id,content FROM ai_sessions
                        JOIN ai_messages USING(owner_id,session_id)

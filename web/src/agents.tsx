@@ -1,3 +1,4 @@
+import { ProjectPolicy } from "./project-policy";
 import { clearWebLink, webLink } from "./web-expert";
 import { DocumentInfo } from "./document-info";
 import { useState, useEffect } from "react";
@@ -472,6 +473,14 @@ export function Agents({
                         {detail.version.slice(0, 8)}
                     </small>
                     {actions(detail)}
+                    {detail.selectable && detail.id !== "general" && (
+                        <ProjectPolicy
+                            key={detail.id + detail.version}
+                            api={api}
+                            project={detail.id}
+                            version={detail.version}
+                        />
+                    )}
                     {detail.profile && detail.revision !== undefined && (
                         <AgentVersions
                             key={detail.id + ":" + detail.revision}

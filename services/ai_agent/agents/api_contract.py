@@ -503,7 +503,7 @@ def sockets(trees, limits, deadline):
     return events
 
 
-def analyze(trees, imports, metadata, target, limits, deadline, backend):
+def analyze(trees, imports, metadata, target, limits, deadline, backend, *, include_routes=False):
     rules = [rule for path, tree in trees.items() for rule in proxy_rules(path, tree)]
     routes = backend_graph(trees, metadata, target, limits, deadline) if backend else []
     if not backend:
@@ -573,5 +573,6 @@ def analyze(trees, imports, metadata, target, limits, deadline, backend):
         "client_paths": sorted(paths),
         "traces": traces,
         "routes": selected,
+        **({"mounted_routes": routes} if include_routes and backend else {}),
         "socket_events": events,
     }

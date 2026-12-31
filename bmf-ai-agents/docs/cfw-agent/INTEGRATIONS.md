@@ -1,0 +1,18 @@
+# Specialist integration contracts
+
+Use [the skill matrix](SKILLS.md) and [common API envelope](ARCHITECTURE.md#api-contract). Each adapter validates scope, pins, native permissions, freshness and output size. Translate native status codes to explicit gaps without converting denial into absence of defects.
+
+| Adapter | Existing entry point | Inputs → bounded evidence | Boundary |
+|---|---|---|---|
+| Research | [Decision](../../../services/ai_agent/rag/decision.py) and [retrieval](../../../services/ai_agent/rag/retrieve.py) | Query and selected sources → document, chunk, revision and locator | No unassigned fallback |
+| Git | [Connections](../../../services/ai_agent/git/connections.py), [browse](../../../services/ai_agent/git/browse.py), [search](../../../services/ai_agent/git/search.py), [impact](../../../services/ai_agent/git/impact.py) | Assigned repository, allowed refs, paths and range → current commit, symbols, diff and history pins | No raw code in generic BMF prompts. Index drift yields stale. No branch or PR writes. |
+| Requirement | [Records](../../../services/ai_agent/storage/requirement_records.py), [graph](../../../services/ai_agent/agents/requirement_traceability.py), [report](../../../services/ai_agent/agents/requirement_report.py) | Profile revision, baseline, member and actor → requirement, decision and coverage pins | Named reviewer access to one packet does not grant source ownership. Preserve private scope. |
+| React Node | [Web graph](../../../services/ai_agent/agents/web_graph.py) and [API contract](../../../services/ai_agent/agents/api_contract.py) | Pinned snapshot and approved skill → component, client call and handler locations | Report unsupported dynamic routes. No fabricated runtime behavior. |
+| UI/UX | [Inspection](../../../services/ai_agent/runner/inspection.py), [visual](../../../services/ai_agent/runner/visual.py) and [UI workspace](../../../services/ai_agent/runner/ui_workspace.py) | Approved run and target → finding IDs, viewport, build and expiry | Require media permissions separately. Redact artifacts. Never infer manual accessibility success. |
+| CI/CD | [Review](../../../services/ai_agent/agents/system/cicd.py) plus proposed approved run inventory | Pipeline definition, build and artifact digest → observed job status, timestamps and provenance | No automatic pipeline connection. Read only approved records. Unknown deployment stays unknown. |
+| Tests | [Suites](../../../services/ai_agent/runner/suites.py), [broker](../../../services/ai_agent/runner/broker.py), [cases](../../../services/ai_agent/agents/requirement_cases.py) | Case revision and approved result → exact build, environment and outcome | No implicit execution. Launches require independent native approvals and limits. |
+| Other roles | [Domains](../../../services/ai_agent/agents/domains.py), [API probes](../../../services/ai_agent/agents/system/api.py) | Allowed excerpt or local probe → advisory observation or measured response | No sensitive data forwarding or unsupported tool access |
+
+## Integration sequence
+
+Start with an existing authorized read in a disposable fixture. Compare adapter results against independent native reads. Add explicit checks for unavailable role, disabled integration, withdrawn source, changed digest, account mismatch, revocation during work and partial timeout. Only release an adapter after the [upstream readiness review](README.md#dependencies-under-review). Use the native management surface for configuration. Reuse [Requirement handoffs](../../../services/ai_agent/agents/requirement_handoffs.py) for their exact supported purpose. Those operations consume existing evidence and cannot schedule arbitrary specialist calls.

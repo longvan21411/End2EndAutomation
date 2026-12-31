@@ -18,6 +18,17 @@ from observability import ai
 from . import monitoring
 from .agents import (
     change_review,
+    project_builds,
+    project_code,
+    project_experience,
+    project_git,
+    project_impact,
+    project_incidents,
+    project_interfaces,
+    project_policy,
+    project_requirements,
+    project_tests,
+    project_trace,
     registry,
     requirement_cases,
     requirement_changes,
@@ -49,7 +60,7 @@ from .core.llm import build_client, infer
 from .git import actions, browse, connections, evaluation, indexing, lessons, synchronization
 from .git import monitor as git_metrics
 from .limits import RateLimit
-from .rag import decision, design, ingest, official, requirements, retrieve
+from .rag import decision, design, ingest, official, project_knowledge, requirements, retrieve
 from .runner import (
     accessibility,
     browser,
@@ -409,7 +420,7 @@ def owned(view=None, *, schema=None):
             return error(
                 409, "profile_changed", "Reload the requirement profile or start a new chat."
             )
-        except (AgentDenied, requirement_profile.Denied):
+        except (AgentDenied, requirement_profile.Denied, project_policy.Denied):
             return error(
                 403,
                 "agent_denied",
@@ -453,6 +464,10 @@ def owned(view=None, *, schema=None):
 
 def page():
     args = request.args
+    if request.endpoint == "ai_agent.expert":
+        if any(len(args.getlist(k)) != 1 for k in args):
+            raise ValueError
+        return {}
     allowed = {"limit", "cursor"}
     if request.endpoint == "ai_agent.request_traces":
         allowed = {"selected"}
@@ -506,6 +521,188 @@ def agent_admin():
     return g.ai_subject in {
         s.strip() for s in current_app.config["AI_AGENT_ADMINS"].split(",") if s.strip()
     }
+
+
+@ai_agent_bp.route(
+    "/agents/<identifier>/expert/<path:operation>", methods=["GET", "POST", "PUT", "DELETE"]
+)
+@owned
+def expert(db, owner, identifier, operation):
+    from .tools.registry import permissions
+
+    if identifier == "general":
+        raise AgentDenied
+    schema = {
+        ("GET", "policy"): project_policy.Query,
+        ("GET", "requirements/options"): project_requirements.Options,
+        ("POST", "requirements/evidence"): project_requirements.Evidence,
+        ("POST", "code/explain"): project_code.Explain,
+        ("POST", "experience/trace"): project_experience.Trace,
+        ("POST", "trace/export"): project_trace.Query,
+        ("POST", "trace/decisions"): project_trace.Decision,
+        ("POST", "trace/preview"): project_trace.Pair,
+        ("POST", "trace/query"): project_trace.Query,
+        ("POST", "impact/compare"): project_impact.Compare,
+        ("POST", "incidents/analyze"): project_incidents.Analyze,
+        ("POST", "tests/coverage"): project_tests.Coverage,
+        ("POST", "builds/inspect"): project_builds.Inspect,
+        ("POST", "interfaces/compare"): project_interfaces.Compare,
+        ("POST", "repository/evidence"): project_git.Evidence,
+        ("PUT", "policy"): project_policy.Policy,
+    }.get((request.method, operation)) or project_knowledge.schema(request.method, operation)
+    if not schema:
+        return error(404, "not_found", "Operation unavailable.")
+    key = request.headers.get("Idempotency-Key")
+    if request.method != "GET":
+        if not request.is_json:
+            return error(415, "unsupported_media_type", "Send application/json.")
+        request.max_content_length = 65536
+    try:
+        payload = schema.model_validate(
+            request.args.to_dict() if request.method == "GET" else request.get_json(silent=True)
+        )
+        if isinstance(payload, project_policy.Change) and (not key or invalid_key(key)):
+            raise ValueError
+    except ValueError:
+        return error(400, "invalid_request", "Check project request and operation key.")
+    with db.transaction():
+        if isinstance(payload, project_policy.Change):
+            db.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("profile:" + identifier,)
+            )
+            db.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("expert:" + identifier,))
+        agent = assistants(db).get(identifier)
+        if not agent:
+            raise AgentDenied
+        if agent.configuration_version != payload.configuration_version:
+            raise chat.Conflict
+        reviewers = {
+            s.strip() for s in current_app.config["AI_AGENT_APPROVERS"].split(",") if s.strip()
+        }
+        skills = management.effective_skills(
+            agent,
+            repository_access(),
+            permissions(current_app.config["AI_AGENT_TOOL_PERMISSIONS"], g.ai_subject),
+        )
+        if operation == "policy":
+            result = project_policy.policy(
+                db, agent, owner, payload, key, agent_admin(), approver(), reviewers, skills
+            )
+        else:
+            revision, actions = project_policy.head(db, agent)
+            ctx = project_knowledge.Workspace(
+                db,
+                agent,
+                owner,
+                repository_access(),
+                rag_options(),
+                revision,
+                actions,
+                agent_admin(),
+                approver(),
+                reviewers,
+                key,
+            )
+            if isinstance(payload, (project_requirements.Options, project_requirements.Evidence)):
+
+                def authorize():
+                    return requirement_access(
+                        db,
+                        owner,
+                        identifier,
+                        getattr(payload, "profile_revision", None),
+                        extract=True,
+                        skills=requirement_specifications.ACCESS,
+                    )[1]
+
+                result = project_requirements.read(ctx, g.ai_subject, payload, authorize)
+            elif isinstance(payload, project_interfaces.Compare):
+                result = project_interfaces.read(ctx, payload, g.ai_subject, current_app.config)
+            elif isinstance(payload, project_experience.Trace):
+                result = project_experience.read(ctx, payload, g.ai_subject, current_app.config)
+            elif isinstance(
+                payload, (project_trace.Query, project_trace.Decision, project_trace.Pair)
+            ):
+
+                def trace_access():
+                    if isinstance(payload, project_trace.Query):
+                        requirement_access(
+                            db,
+                            owner,
+                            identifier,
+                            payload.profile_revision,
+                            extract=True,
+                            skills=requirement_cases.ACCESS,
+                        )
+                    return trace_resolver(db, owner, identifier)
+
+                result = project_trace.read(
+                    ctx,
+                    payload,
+                    g.ai_subject,
+                    current_app.config,
+                    trace_access,
+                    operation == "trace/export",
+                )
+            elif isinstance(payload, project_impact.Compare):
+
+                def impact_access():
+                    requirement_access(
+                        db,
+                        owner,
+                        identifier,
+                        payload.profile_revision,
+                        extract=True,
+                        skills=requirement_changes.ACCESS,
+                    )
+                    return trace_resolver(db, owner, identifier)
+
+                result = project_impact.read(
+                    ctx, payload, g.ai_subject, current_app.config, impact_access
+                )
+            elif isinstance(payload, project_incidents.Analyze):
+                result = project_incidents.read(ctx, payload, g.ai_subject, current_app.config)
+            elif isinstance(payload, project_tests.Coverage):
+
+                def case_access():
+                    requirement_access(
+                        db,
+                        owner,
+                        identifier,
+                        payload.profile_revision,
+                        extract=True,
+                        skills=requirement_cases.ACCESS,
+                    )
+                    return trace_resolver(db, owner, identifier)
+
+                result = project_tests.read(
+                    ctx, payload, g.ai_subject, current_app.config, case_access
+                )
+            elif isinstance(payload, project_builds.Inspect):
+                result = project_builds.read(ctx, payload, g.ai_subject, current_app.config)
+            elif isinstance(payload, project_code.Explain):
+                result = project_code.explain(ctx, payload, g.ai_subject)
+            elif isinstance(payload, project_git.Evidence):
+                result = project_git.read(ctx, payload, g.ai_subject, current_app.config)
+            else:
+                result = project_knowledge.dispatch(ctx, operation, payload)
+            if (
+                project_policy.head(db, agent) != (revision, actions)
+                or ctx.repo != repository_access()
+            ):
+                raise AgentDenied
+        gaps = result.pop("gaps", [])
+        if assistants(db).get(identifier) != agent:
+            raise AgentDenied
+        return {
+            "schema_version": 1,
+            "request_id": g.request_id,
+            "as_of": datetime.now(UTC).isoformat(),
+            "state": ("partial" if result.get("items") else "insufficient") if gaps else "complete",
+            "result": result,
+            "evidence": result.pop("evidence", []),
+            "gaps": gaps,
+        }
 
 
 @ai_agent_bp.get("/agents/management")
@@ -656,7 +853,9 @@ def save_agent(db, owner, payload, identifier=None):
 
 def session_agent(db, owner, sid):
     row = db.execute(
-        "SELECT agent_id,agent_version,configuration_version,playground FROM ai_sessions "
+        "SELECT agent_id,agent_version,configuration_version,project_revision,"
+        "project_corpus,playground "
+        "FROM ai_sessions "
         "WHERE owner_id=%s AND session_id=%s",
         (owner, sid),
     ).fetchone()
@@ -673,11 +872,16 @@ def session_agent(db, owner, sid):
         agent = registry.ORIGINAL_GENERAL
     if (
         not agent
+        or project_policy.head(db, agent)[0] != row["project_revision"]
         or agent.version != row["agent_version"]
         or (
             row["configuration_version"]
             and row["configuration_version"] != agent.configuration_version
         )
+    ):
+        raise AgentDenied
+    if row["project_corpus"] is not None and row["project_corpus"] != project_knowledge.fingerprint(
+        project_knowledge.visible(db, agent, owner, repository_access())
     ):
         raise AgentDenied
     return agent
@@ -695,7 +899,16 @@ def create_session(db, owner, payload):
     agent = assistants(db).get(payload.agent_id)
     if not agent:
         raise AgentDenied
-    row = agent_versions.create_session(db, owner, payload.title, agent)
+    with db.transaction():
+        row = agent_versions.create_session(db, owner, payload.title, agent)
+        if "sources.search" in project_policy.head(db, agent)[1]:
+            corpus = project_knowledge.fingerprint(
+                project_knowledge.visible(db, agent, owner, repository_access())
+            )
+            db.execute(
+                "UPDATE ai_sessions SET project_corpus=%s WHERE session_id=%s",
+                (corpus, row["session_id"]),
+            )
     g.trace_session = row["session_id"]
     return serialize(row), 201
 
@@ -706,9 +919,21 @@ def list_sessions(db, owner, cursor, limit):
     return collection(chat.sessions(db, owner, cursor, limit + 1), limit, "session_id")
 
 
+def check_project_history(db, owner, sid):
+    # Retain legacy history semantics for projects that never opted in.
+    if db.execute(
+        """SELECT 1 FROM ai_sessions s WHERE owner_id=%s AND session_id=%s
+        AND NOT playground AND EXISTS (
+            SELECT 1 FROM ai_project_policy WHERE project=s.agent_id)""",
+        (owner, sid),
+    ).fetchone():
+        session_agent(db, owner, sid)
+
+
 @ai_agent_bp.get("/sessions/<uuid:sid>")
 @owned
 def get_session(db, owner, sid, cursor, limit):
+    check_project_history(db, owner, sid)
     result = serialize(chat.session(db, owner, sid))
     g.trace_session = sid
     rows = chat.messages(db, owner, sid, cursor, limit + 1)
@@ -1090,6 +1315,8 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
         traces.started(row)
 
     if row["status"] != "running":
+        if not playground_agent:
+            session_agent(db, row["owner_id"], row["session_id"])
         return workflow_result(db, row)
     owner, sid = row["owner_id"], row["session_id"]
     if payload is None:
@@ -1137,7 +1364,18 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             raise AgentDenied
         payload = payload.model_copy(update={"use_documents": True})
 
+    governed = "sources.search" in project_policy.head(db, agent)[1]
+
     def lookup(source, query, *, official_question=None, design_question=None):
+        if governed:
+            matches, gaps = project_knowledge.rank(
+                db, agent, owner, repo, rag_options(), query, payload.top_k, scope=source
+            )
+            if not playground_agent:
+                session_agent(db, owner, sid)
+            if not matches:
+                return retrieve.SearchResults(notice=" ".join(gaps))
+            return [{**hit, "local_project": True} for hit in matches]
         use_design = (
             design_question and source in ("documents", "knowledge") and design.permitted(agent)
         )
@@ -1216,6 +1454,8 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
         if row["attempts"] + 1 >= agent.max_attempts:
             body["error"]["retryable"] = False
         return body, status
+    if not playground_agent:
+        session_agent(db, owner, sid)
     return workflow_result(db, row)
 
 
@@ -1274,6 +1514,7 @@ def list_workflows(db, owner, cursor, limit):
 @owned
 def workflow_detail(db, owner, wid, **kwargs):
     row = store.get(db, owner, wid)
+    check_project_history(db, owner, row["session_id"])
     g.trace_session, g.trace_workflow = row["session_id"], wid
     result = {k: row[k] for k in ("workflow_id", "session_id", "status", "step", "attempts")}
     if row["scheduled_for"]:
@@ -1296,6 +1537,7 @@ def workflow_detail(db, owner, wid, **kwargs):
 def workflow_history(db, owner, wid, cursor, limit):
     rows = store.history(db, owner, wid, cursor, limit + 1)
     g.trace_session, g.trace_workflow = store.get(db, owner, wid)["session_id"], wid
+    check_project_history(db, owner, g.trace_session)
     return collection(rows, limit, "event_id")
 
 

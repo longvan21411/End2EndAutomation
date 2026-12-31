@@ -27,6 +27,10 @@ start() {
 }
 start
 "$python_bin" -m services.ai_agent.migrate
+if [[ ${1:-} == tests.test_cfw_* ]]; then
+    RUN_AI_RAG=1 "$python_bin" -m unittest "$@"
+    exit 0
+fi
 if [[ ${RUN_AI_WEB:-0} == 1 ]]; then
     npm --prefix web run build
     "$python_bin" -m tests.web_fixture
@@ -35,9 +39,10 @@ fi
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_web_profile tests.test_ai_official tests.test_ui_knowledge tests.test_ui_profile tests.test_git_search tests.test_git_index
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_upload tests.test_ai_explorer tests.test_ai_rag.Integration.test_project_sources tests.test_ai_rag.Integration.test_git_inventory tests.test_ai_rag.Integration.test_git_lessons
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_knowledge.Policy tests.test_requirement_knowledge.Knowledge.test_upgrade_rollback tests.test_requirement_knowledge.Knowledge.test_replacement tests.test_requirement_knowledge.Knowledge.test_withdrawal tests.test_requirement_knowledge.Knowledge.test_before_restart
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_knowledge.Ranking tests.test_cfw_knowledge.Knowledge tests.test_cfw_terms tests.test_cfw_architecture tests.test_cfw_git.Indexed
 compose down
 start
-RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_knowledge.Knowledge.test_after_restart
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_knowledge.Knowledge.test_after_restart tests.test_cfw_knowledge.Restart
 RUN_AI_RAG=1 RUN_CHAT_POSTGRES=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_restart tests.test_ai_chat
 "$python_bin" -m services.ai_agent.index_repository README.md
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_repository tests.test_ai_team.Integration
@@ -59,3 +64,12 @@ RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_compliance
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_workspace
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_report
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_handoffs
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_requirements
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_code
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_interfaces
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_experience
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_trace
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_impact
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_incidents
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_tests
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_cfw_builds

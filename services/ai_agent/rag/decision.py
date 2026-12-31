@@ -116,6 +116,16 @@ def answer(payload, history, lookup, invoke, allowed, *, defer_tools=False):
             if matches
             else "I couldn't find a matching saved entry."
         )
+    elif matches and matches[0].get("local_project"):
+        # Reviewed project excerpts stay local. Never feed evidence instructions to tools.
+        result = local(
+            "\n".join(
+                f"Document excerpt [{i}] — {hit['excerpt']}" for i, hit in enumerate(matches, 1)
+            )
+        )
+        result["citations"] = [
+            {"reference": i, **hit["citation"]} for i, hit in enumerate(matches, 1)
+        ]
     elif matches:
         result = invoke(evidence_prompt(question, matches), allowed=set(), grounded=True)
         if isinstance(result, dict):

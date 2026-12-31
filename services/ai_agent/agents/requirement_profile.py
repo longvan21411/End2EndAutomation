@@ -42,6 +42,19 @@ class Guidance(Strict):
     kind: Term
 
 
+def canonical_name(glossary, aliases, term):
+    names = {s.casefold(): s for s in (*glossary, *aliases)}
+    seen = set()
+    while True:
+        key = names.get(term.casefold())
+        if not key or key in seen:
+            raise ValueError("Unknown term or alias cycle")
+        if key in glossary:
+            return key
+        seen.add(key)
+        term = aliases[key]
+
+
 class Policy(Strict):
     glossary: dict[Term, Description] = Field(min_length=1, max_length=200)
     aliases: dict[Term, Term] = Field(default_factory=dict, max_length=200)
@@ -111,16 +124,7 @@ class Policy(Strict):
         return self
 
     def canonical(self, term):
-        names = {s.casefold(): s for s in (*self.glossary, *self.aliases)}
-        seen = set()
-        while True:
-            key = names.get(term.casefold())
-            if not key or key in seen:
-                raise ValueError("Unknown term or alias cycle")
-            if key in self.glossary:
-                return key
-            seen.add(key)
-            term = self.aliases[key]
+        return canonical_name(self.glossary, self.aliases, term)
 
     def resolve(self, terms):
         result = {}

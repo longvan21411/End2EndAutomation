@@ -33,7 +33,7 @@ class Artifact(BaseModel):
     project: Name
     subjects: list[Name]
     key: Name
-    kind: Literal["design", "commit", "case", "run"]
+    kind: Literal["design", "commit", "case", "run", "build", "release", "defect"]
     digest: Digest
     revision: Name
     current: bool = True
@@ -52,6 +52,14 @@ class Artifact(BaseModel):
 
     @model_validator(mode="after")
     def complete(self):
+        if self.kind in ("build", "release", "defect") and not (
+            self.build
+            and self.expires
+            and self.observed
+            and self.environment
+            and (self.kind != "build" or self.build == "sha256:" + self.digest)
+        ):
+            raise ValueError("Incomplete lifecycle pin")
         if self.kind == "run" and not all(
             (
                 self.build,

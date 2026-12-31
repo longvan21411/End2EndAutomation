@@ -720,3 +720,80 @@ dialog.agent-picker.agent-preview {
     border: 1px solid var(--edge);
     border-radius: 6px;
 }
+
+.project-policy {
+    margin: 16px 0;
+    min-width: 0;
+}
+.project-policy > section,
+.project-policy fieldset {
+    min-width: 0;
+    margin: 16px 0;
+    border: 1px solid var(--edge);
+    border-radius: 12px;
+    padding: 16px;
+}
+.project-policy section h3 {
+    margin-top: 0;
+}
+.project-policy fieldset,
+.project-policy form {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 12px;
+}
+.project-policy form,
+.project-policy details {
+    margin-top: 12px;
+}
+.project-policy summary {
+    cursor: pointer;
+}
+.project-policy label {
+    display: grid;
+    flex: 1 1 190px;
+    gap: 6px;
+    min-width: 0;
+}
+.project-policy label:has(input[type="checkbox"]) {
+    display: flex;
+    align-items: center;
+    flex: 0 1 auto;
+}
+.project-policy input,
+.project-policy select {
+    min-width: 0;
+    max-width: 100%;
+}
+.project-policy label:has(input:not([type="checkbox"])) {
+    flex-basis: 100%;
+}
+.project-policy article,
+.project-policy blockquote {
+    padding: 12px;
+    margin: 12px 0 0;
+    background: var(--bg);
+    border-left: 3px solid var(--accent);
+}
+.project-policy small {
+    color: var(--sub);
+}
+.project-policy .interface-comparison {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    align-items: start;
+    gap: 12px;
+    overflow-wrap: anywhere;
+}
+.interface-comparison dt {
+    color: var(--sub);
+    margin-top: 8px;
+}
+.interface-comparison dd {
+    margin: 0;
+}
+.project-policy pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

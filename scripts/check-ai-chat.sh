@@ -16,4 +16,4 @@ export POSTGRES_PORT=${address##*:}
 "$python_bin" -m services.ai_agent.migrate
 "$python_bin" -m services.ai_agent.migrate
 RUN_GIT_UPGRADE=1 "$python_bin" -m unittest tests.test_git_upgrade
-RUN_CHAT_POSTGRES=1 "$python_bin" -m unittest tests.test_ai_chat tests.test_ai_workflows tests.test_ai_mcp tests.test_ai_domains tests.test_git_agent tests.test_git_managed
+RUN_CHAT_POSTGRES=1 "$python_bin" -m unittest tests.test_ai_chat tests.test_ai_workflows tests.test_ai_mcp tests.test_ai_domains tests.test_git_agent tests.test_git_managed tests.test_cfw_policy tests.test_cfw_git.Inputs tests.test_cfw_git.Reads
