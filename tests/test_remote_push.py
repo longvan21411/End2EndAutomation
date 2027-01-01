@@ -80,6 +80,7 @@ class RemotePushTestCase(unittest.TestCase):
         subprocess.run(
             ["git", "commit", "-m", "Initial commit"],
             cwd=self.local_dir,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
             check=True,
             capture_output=True,
         )
@@ -175,20 +176,35 @@ class RemotePushTestCase(unittest.TestCase):
 
     def test_credential_helper_security(self):
         """Ensure git config uses credential helper referencing environment variable securely."""
+        token = "dummy-enterprise-token"
+        subprocess.run(
+            ["bash", os.path.join(self.repo_root, "scripts", "remote-push.sh"), "enterprise"],
+            cwd=self.local_dir,
+            env={
+                **os.environ,
+                "GITHUB_ENTERPRISE_TOKEN": token,
+                "GITHUB_ENTERPRISE_TEST_TOKEN": "",
+                "GIT_ALLOW_PROTOCOL": "file",
+            },
+            check=True,
+            capture_output=True,
+        )
         result = subprocess.run(
             [
                 "git",
                 "config",
+                "--local",
                 "--get",
                 "credential.https://github.boschdevcloud.com.helper",
             ],
-            cwd=self.repo_root,
+            cwd=self.local_dir,
+            check=True,
             capture_output=True,
             text=True,
         )
         helper_val = result.stdout.strip()
         self.assertIn("$GITHUB_ENTERPRISE_TOKEN", helper_val)
-        # Verify the actual secret token value is not hardcoded in git config
+        self.assertNotIn(token, helper_val)
         self.assertNotIn("ghp_", helper_val)
 
     def test_pre_push_fallback_blocks_credentials_without_gitleaks(self):
