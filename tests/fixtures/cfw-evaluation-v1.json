@@ -1,0 +1,72 @@
+{
+  "approved": false,
+  "author": "maintainer",
+  "baseline": {
+    "answers": {
+      "one": {
+        "abstained": false,
+        "claims": 2,
+        "invented": false,
+        "supported": 1,
+        "top": [
+          "pin"
+        ]
+      }
+    },
+    "build": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "checks": {
+      "isolation": false
+    },
+    "fixture": "sha256:3497698f7d72a8061c37e30d27a7b266f20f6b016332a9428b9261157a0bdab7"
+  },
+  "candidate": {
+    "answers": {
+      "one": {
+        "abstained": false,
+        "claims": 2,
+        "invented": false,
+        "supported": 1,
+        "top": [
+          "pin",
+          "two"
+        ]
+      },
+      "two": {
+        "abstained": true,
+        "claims": 0,
+        "invented": false,
+        "supported": 0,
+        "top": [
+          "pin"
+        ]
+      }
+    },
+    "build": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "checks": {
+      "isolation": false
+    },
+    "fixture": "sha256:3497698f7d72a8061c37e30d27a7b266f20f6b016332a9428b9261157a0bdab7"
+  },
+  "configuration_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "labels": {
+    "one": {
+      "gold": [
+        "pin",
+        "two"
+      ],
+      "group": "terms",
+      "kind": "answerable"
+    },
+    "two": {
+      "gold": [],
+      "group": "terms",
+      "kind": "missing"
+    }
+  },
+  "project": "cfw",
+  "reviewer": "reviewer",
+  "revision": 1,
+  "scenarios": {
+    "isolation": "isolation"
+  }
+}

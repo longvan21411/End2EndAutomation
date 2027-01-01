@@ -115,7 +115,7 @@ def rank(db, options, owner, repo, query, k, active, *, published):
         rows = [r for r in rows if (r["document_id"], r["revision"]) in live]
         if not rows:
             return SearchResults((), len(vector), candidates, MISSING)
-    rows.sort(key=lambda r: distances[r["vector_id"]])
+    rows.sort(key=lambda r: (distances[r["vector_id"]], r["document_id"], r["ordinal"]))
     return SearchResults(
         [
             {
@@ -152,7 +152,7 @@ def visible(db, owner, repo, citations, agent=None):
         if agent is None
         or (
             r["scope"] in agent.sources
-            and (agent.id == "general" or r["document_id"] in agent.documents)
+            and (agent.id == "general" or r["document_id"] in agent.retrieval_documents)
         )
     }
 

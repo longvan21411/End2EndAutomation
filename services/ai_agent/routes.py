@@ -20,15 +20,20 @@ from .agents import (
     change_review,
     project_builds,
     project_code,
+    project_evaluation,
     project_experience,
     project_git,
     project_impact,
     project_incidents,
     project_interfaces,
+    project_lessons,
+    project_plan,
     project_policy,
+    project_report,
     project_requirements,
     project_tests,
     project_trace,
+    project_workspace,
     registry,
     requirement_cases,
     requirement_changes,
@@ -85,6 +90,7 @@ from .schemas import (
 from .storage import (
     agent_versions,
     chat,
+    confluence,
     documents,
     explorer,
     git_sources,
@@ -95,6 +101,10 @@ from .storage import (
     requirement_drafts,
     requirement_records,
     requirement_sources,
+    research,
+    research_sync,
+    research_urls,
+    sharepoint,
     token_report,
     traces,
 )
@@ -436,6 +446,24 @@ def owned(view=None, *, schema=None):
                 "ineligible_memory",
                 "Enable memory and select a completed user message up to 500 characters.",
             )
+        except sharepoint.Denied:
+            return error(403, "agent_denied", "SharePoint file unavailable for this account.")
+        except sharepoint.Unavailable:
+            return error(
+                502, "sharepoint_unavailable", "Could not read the SharePoint file (2 MiB maximum)."
+            )
+        except confluence.Denied:
+            return error(403, "agent_denied", "Confluence page unavailable for this account.")
+        except confluence.Unavailable:
+            return error(502, "confluence_unavailable", "Could not read the Confluence page.")
+        except research_urls.Denied:
+            return error(403, "agent_denied", "Use a URL under an approved HTTPS directory.")
+        except research_urls.FetchError:
+            return error(
+                502, "fetch_failed", "Could not load a supported public document up to 2 MiB."
+            )
+        except research.Missing:
+            return error(404, "not_found", "Collection unavailable.")
         except documents.MissingDocument:
             return error(404, "not_found", "Document not found.")
         except ingest.InvalidDocument:
@@ -532,24 +560,38 @@ def expert(db, owner, identifier, operation):
 
     if identifier == "general":
         raise AgentDenied
-    schema = {
-        ("GET", "policy"): project_policy.Query,
-        ("GET", "requirements/options"): project_requirements.Options,
-        ("POST", "requirements/evidence"): project_requirements.Evidence,
-        ("POST", "code/explain"): project_code.Explain,
-        ("POST", "experience/trace"): project_experience.Trace,
-        ("POST", "trace/export"): project_trace.Query,
-        ("POST", "trace/decisions"): project_trace.Decision,
-        ("POST", "trace/preview"): project_trace.Pair,
-        ("POST", "trace/query"): project_trace.Query,
-        ("POST", "impact/compare"): project_impact.Compare,
-        ("POST", "incidents/analyze"): project_incidents.Analyze,
-        ("POST", "tests/coverage"): project_tests.Coverage,
-        ("POST", "builds/inspect"): project_builds.Inspect,
-        ("POST", "interfaces/compare"): project_interfaces.Compare,
-        ("POST", "repository/evidence"): project_git.Evidence,
-        ("PUT", "policy"): project_policy.Policy,
-    }.get((request.method, operation)) or project_knowledge.schema(request.method, operation)
+    schema = (
+        {
+            ("GET", "policy"): project_policy.Query,
+            ("GET", "overview"): project_workspace.Overview,
+            ("POST", "evaluations/feedback"): project_evaluation.Feedback,
+            ("POST", "reports/query"): project_report.Query,
+            ("POST", "reports/export"): project_report.Export,
+            ("GET", "requirements/options"): project_requirements.Options,
+            ("POST", "requirements/evidence"): project_requirements.Evidence,
+            ("POST", "code/explain"): project_code.Explain,
+            ("POST", "experience/trace"): project_experience.Trace,
+            ("POST", "trace/export"): project_trace.Query,
+            ("POST", "trace/decisions"): project_trace.Decision,
+            ("POST", "trace/preview"): project_trace.Pair,
+            ("POST", "trace/query"): project_trace.Query,
+            ("POST", "impact/compare"): project_impact.Compare,
+            ("POST", "incidents/analyze"): project_incidents.Analyze,
+            ("POST", "tests/coverage"): project_tests.Coverage,
+            ("POST", "builds/inspect"): project_builds.Inspect,
+            ("POST", "interfaces/compare"): project_interfaces.Compare,
+            ("POST", "repository/evidence"): project_git.Evidence,
+            ("PUT", "policy"): project_policy.Policy,
+        }.get((request.method, operation))
+        or (
+            project_evaluation.Read
+            if request.method == "GET" and re.fullmatch(r"evaluations/[a-f0-9]{32}", operation)
+            else None
+        )
+        or project_plan.schema(request.method, operation)
+        or project_lessons.schema(request.method, operation)
+        or project_knowledge.schema(request.method, operation)
+    )
     if not schema:
         return error(404, "not_found", "Operation unavailable.")
     key = request.headers.get("Idempotency-Key")
@@ -561,12 +603,39 @@ def expert(db, owner, identifier, operation):
         payload = schema.model_validate(
             request.args.to_dict() if request.method == "GET" else request.get_json(silent=True)
         )
-        if isinstance(payload, project_policy.Change) and (not key or invalid_key(key)):
+        mutation = isinstance(
+            payload, (project_policy.Change, project_lessons.Proposal, project_lessons.Decision)
+        )
+        if isinstance(payload, (project_plan.Preview, project_plan.Execute, project_plan.Cancel)):
+            mutation = True
+        if mutation and (not key or invalid_key(key)):
             raise ValueError
     except ValueError:
         return error(400, "invalid_request", "Check project request and operation key.")
+    if isinstance(payload, (project_plan.Preview, project_plan.Progress)):
+        from .workflows import project_tasks
+
+        result = project_tasks.handle(db, owner, identifier, operation, payload, key)
+        gaps = result.pop("gaps")
+        evidence = result.pop("evidence")
+        state = (
+            "cancelled"
+            if result["cancelled"]
+            else ("partial" if evidence else "insufficient")
+            if gaps
+            else "complete"
+        )
+        return {
+            "schema_version": 1,
+            "request_id": g.request_id,
+            "as_of": datetime.now(UTC).isoformat(),
+            "state": state,
+            "result": result,
+            "evidence": evidence,
+            "gaps": gaps,
+        }, 201 if isinstance(payload, project_plan.Preview) else 200
     with db.transaction():
-        if isinstance(payload, project_policy.Change):
+        if mutation:
             db.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", ("profile:" + identifier,)
             )
@@ -603,7 +672,14 @@ def expert(db, owner, identifier, operation):
                 reviewers,
                 key,
             )
-            if isinstance(payload, (project_requirements.Options, project_requirements.Evidence)):
+            if isinstance(
+                payload,
+                (
+                    project_requirements.Options,
+                    project_requirements.Evidence,
+                    project_workspace.Overview,
+                ),
+            ):
 
                 def authorize():
                     return requirement_access(
@@ -615,7 +691,30 @@ def expert(db, owner, identifier, operation):
                         skills=requirement_specifications.ACCESS,
                     )[1]
 
-                result = project_requirements.read(ctx, g.ai_subject, payload, authorize)
+                if isinstance(payload, project_workspace.Overview):
+                    result = project_workspace.read(
+                        ctx, payload, g.ai_subject, authorize, (AgentDenied,)
+                    )
+                else:
+                    result = project_requirements.read(ctx, g.ai_subject, payload, authorize)
+            elif isinstance(payload, project_evaluation.Read):
+                result = project_evaluation.read(ctx, operation.split("/")[1], current_app.config)
+            elif isinstance(payload, project_evaluation.Feedback):
+                result = project_evaluation.feedback(ctx, payload)
+            elif isinstance(payload, project_report.Query):
+
+                def report_access():
+                    ctx.require("requirements.read")
+                    return requirement_access(
+                        db,
+                        owner,
+                        identifier,
+                        payload.profile_revision,
+                        extract=True,
+                        skills=requirement_report.ACCESS,
+                    )
+
+                result = project_report.report(ctx, payload, report_access)
             elif isinstance(payload, project_interfaces.Compare):
                 result = project_interfaces.read(ctx, payload, g.ai_subject, current_app.config)
             elif isinstance(payload, project_experience.Trace):
@@ -660,6 +759,10 @@ def expert(db, owner, identifier, operation):
                 result = project_impact.read(
                     ctx, payload, g.ai_subject, current_app.config, impact_access
                 )
+            elif isinstance(payload, project_lessons.Read):
+                result = project_lessons.read(ctx, operation, payload)
+            elif isinstance(payload, (project_lessons.Proposal, project_lessons.Decision)):
+                result = project_lessons.change(ctx, operation, payload)
             elif isinstance(payload, project_incidents.Analyze):
                 result = project_incidents.read(ctx, payload, g.ai_subject, current_app.config)
             elif isinstance(payload, project_tests.Coverage):
@@ -688,6 +791,8 @@ def expert(db, owner, identifier, operation):
                 result = project_knowledge.dispatch(ctx, operation, payload)
             if (
                 project_policy.head(db, agent) != (revision, actions)
+                or ctx.admin != agent_admin()
+                or ctx.approver != approver()
                 or ctx.repo != repository_access()
             ):
                 raise AgentDenied
@@ -702,7 +807,7 @@ def expert(db, owner, identifier, operation):
             "result": result,
             "evidence": result.pop("evidence", []),
             "gaps": gaps,
-        }
+        }, 201 if isinstance(payload, project_lessons.Proposal) else 200
 
 
 @ai_agent_bp.get("/agents/management")
@@ -710,14 +815,17 @@ def expert(db, owner, identifier, operation):
 def manage_agents(db, owner, **kwargs):
     from .tools.registry import permissions
 
+    entries = agent_directory(db)
+    targets = collection_targets(db, entries)
     return management.describe(
         db,
         owner,
-        agent_directory(db),
+        entries,
         g.ai_subject,
         agent_admin(),
         repository_access(),
         permissions(current_app.config["AI_AGENT_TOOL_PERMISSIONS"], g.ai_subject),
+        research.resolve(db, owner, repository_access(), targets),
     )
 
 
@@ -851,10 +959,27 @@ def save_agent(db, owner, payload, identifier=None):
     return {"id": payload.profile.id}, 201 if identifier is None else 200
 
 
+def collection_targets(db, entries=None):
+    if not agent_admin():
+        return {}
+    return research.targets(db, entries or agent_directory(db), g.ai_subject, repository_access())
+
+
+def collection_pins(db, owner, agent):
+    if agent.id == "general" or not agent_admin():
+        return {}
+    targets = collection_targets(db)
+    if agent.id not in targets or targets[agent.id]["version"] != agent.configuration_version:
+        return {}
+    return research.resolve(db, owner, repository_access(), {agent.id: targets[agent.id]}).get(
+        agent.id, {}
+    )
+
+
 def session_agent(db, owner, sid):
     row = db.execute(
         "SELECT agent_id,agent_version,configuration_version,project_revision,"
-        "project_corpus,playground "
+        "project_corpus,research_corpus,playground "
         "FROM ai_sessions "
         "WHERE owner_id=%s AND session_id=%s",
         (owner, sid),
@@ -884,13 +1009,23 @@ def session_agent(db, owner, sid):
         project_knowledge.visible(db, agent, owner, repository_access())
     ):
         raise AgentDenied
-    return agent
+    pins = collection_pins(db, owner, agent)
+    if row["research_corpus"] != research.fingerprint(pins):
+        raise AgentDenied
+    return agent.bind_collection(pins)
 
 
 @ai_agent_bp.get("/agents")
 @owned
 def agent_catalog(db, owner, **kwargs):
-    return management.chat_catalog(db, owner, repository_access(), assistants(db))
+    return management.chat_catalog(db, owner, repository_access(), research_agents(db, owner))
+
+
+def research_agents(db, owner):
+    entries = agent_directory(db)
+    agents = management.available(entries, g.ai_subject)
+    pins = research.resolve(db, owner, repository_access(), collection_targets(db, entries))
+    return {k: a.bind_collection(pins.get(k, {})) for k, a in agents.items()}
 
 
 @ai_agent_bp.post("/sessions")
@@ -901,6 +1036,12 @@ def create_session(db, owner, payload):
         raise AgentDenied
     with db.transaction():
         row = agent_versions.create_session(db, owner, payload.title, agent)
+        corpus = research.fingerprint(collection_pins(db, owner, agent))
+        if corpus:
+            db.execute(
+                "UPDATE ai_sessions SET research_corpus=%s WHERE session_id=%s",
+                (corpus, row["session_id"]),
+            )
         if "sources.search" in project_policy.head(db, agent)[1]:
             corpus = project_knowledge.fingerprint(
                 project_knowledge.visible(db, agent, owner, repository_access())
@@ -923,8 +1064,8 @@ def check_project_history(db, owner, sid):
     # Retain legacy history semantics for projects that never opted in.
     if db.execute(
         """SELECT 1 FROM ai_sessions s WHERE owner_id=%s AND session_id=%s
-        AND NOT playground AND EXISTS (
-            SELECT 1 FROM ai_project_policy WHERE project=s.agent_id)""",
+        AND NOT playground AND (research_corpus IS NOT NULL OR EXISTS (
+            SELECT 1 FROM ai_project_policy WHERE project=s.agent_id))""",
         (owner, sid),
     ).fetchone():
         session_agent(db, owner, sid)
@@ -1119,6 +1260,18 @@ def git_evaluations(db, owner, identifier, **kwargs):
 def playground(db, owner, payload):
     if not agent_admin():
         raise AgentDenied
+    if payload.collection and (not payload.draft or payload.prompt.startswith("/git ")):
+        raise AgentDenied
+
+    def scope():
+        return research.playground_scope(
+            db, owner, repository_access(), g.ai_subject, agent, payload.collection
+        )
+
+    def recheck():
+        if scope() != (pins, diagnostics):
+            raise chat.Conflict
+
     key = request.headers.get("Idempotency-Key")
     if not key or invalid_key(key):
         return error(400, "invalid_request", "Supply a unique idempotency key for the test.")
@@ -1146,10 +1299,15 @@ def playground(db, owner, payload):
                     raise AgentDenied
             except (ValueError, TypeError):
                 raise AgentDenied from None
+        if payload.collection:
+            pins, diagnostics = scope()
+            agent = agent.bind_collection(pins)
         session = agent_versions.create_session(db, owner, "Playground · " + agent.name, agent)
         sid = session["session_id"]
         db.execute("UPDATE ai_sessions SET playground=true WHERE session_id=%s", (sid,))
         turn = ChatRequest(session_id=sid, message=payload.prompt)
+        if payload.collection:
+            turn = turn.model_copy(update={"use_documents": True})
         row, _ = store.begin(db, owner, turn, key)
         if git_read:
             db.execute(
@@ -1170,7 +1328,14 @@ def playground(db, owner, payload):
     # Only this authenticated request may execute the validated draft. No action,
     # scheduling, follow-up turn or background retry can use a stored snapshot.
     evidence = {}
-    response = advance(db, row, turn, playground_agent=agent, evidence=evidence)
+    response = advance(
+        db,
+        row,
+        turn,
+        playground_agent=agent,
+        evidence=evidence,
+        check_collection=recheck if payload.collection else None,
+    )
     result = {
         "workflow_id": row["workflow_id"],
         "session_id": sid,
@@ -1178,6 +1343,9 @@ def playground(db, owner, payload):
         "elapsed_ms": round((monotonic() - started) * 1000),
         "evidence": list(evidence.values()),
     }
+    if payload.collection:
+        recheck()
+        result["collection"] = {**diagnostics, "matched": len({key[0] for key in evidence})}
     if isinstance(response, tuple) and "error" in response[0]:
         db.execute(
             "UPDATE ai_workflows SET status='failed',draft=NULL,updated_at=now() "
@@ -1308,7 +1476,16 @@ def bind_requirement(db, owner, agent, payload, row, history):
         row["requirement_profile"] = requirement_profile.binding(profile, payload.message)
 
 
-def advance(db, row, payload=None, *, background=False, playground_agent=None, evidence=None):
+def advance(
+    db,
+    row,
+    payload=None,
+    *,
+    background=False,
+    playground_agent=None,
+    evidence=None,
+    check_collection=None,
+):
     from .tools.registry import permissions
 
     if not background:
@@ -1353,7 +1530,11 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
         require_specialist(agent, payload, history)
     payload = effective_payload(agent, payload)
 
-    lesson_query = lessons.QUERY.search(payload.message)
+    collection_only = bool(check_collection) or planner.collection_request(payload, agent)
+    if collection_only:
+        payload = payload.model_copy(update={"use_documents": True})
+
+    lesson_query = not collection_only and lessons.QUERY.search(payload.message)
     if lesson_query:
         if (
             playground_agent
@@ -1366,7 +1547,20 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
 
     governed = "sources.search" in project_policy.head(db, agent)[1]
 
+    def revalidate():
+        if check_collection:
+            check_collection()
+        elif agent._collection_pins:
+            session_agent(db, owner, sid)
+
     def lookup(source, query, *, official_question=None, design_question=None):
+        if collection_only:
+            revalidate()
+            if not agent._collection_pins:
+                return []
+            if governed:
+                raise AgentDenied
+            design_question = official_question = None
         if governed:
             matches, gaps = project_knowledge.rank(
                 db, agent, owner, repo, rag_options(), query, payload.top_k, scope=source
@@ -1383,7 +1577,7 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             return []
         if source == "documents" and "knowledge" not in agent.sources:
             source = "repository"
-        if agent.id != "general" and not agent.documents and not use_design:
+        if agent.id != "general" and not agent.retrieval_documents and not use_design:
             return []
         if source in decision.PERSONAL:
             return memory.recall(db, rag_options(), owner, source, query, payload.top_k)
@@ -1399,12 +1593,22 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             query,
             payload.top_k,
             source,
-            documents=None if agent.id == "general" else set(agent.documents),
+            documents=agent._collection_pins
+            if collection_only
+            else (None if agent.id == "general" else agent.retrieval_documents),
             official_question=official_question if source != "repository" else None,
             design_agent=agent if use_design else None,
             design_question=design_question,
         )
-        if use_design and not playground_agent and assistants(db).get(agent.id) != agent:
+        if collection_only:
+            revalidate()
+            for hit in matches:
+                ref = hit["citation"]
+                if agent._collection_pins.get(UUID(ref["document_id"])) != ref["revision"]:
+                    raise chat.Conflict
+        elif agent._collection_pins:
+            session_agent(db, owner, sid)
+        elif use_design and not playground_agent and assistants(db).get(agent.id) != agent:
             raise AgentDenied
         if evidence is not None:
             for match in matches:
@@ -1433,6 +1637,7 @@ def advance(db, row, payload=None, *, background=False, playground_agent=None, e
             repo,
             agent,
             current_app._get_current_object(),
+            revalidate=revalidate,
         )
     except graph.ContractFailure:
         body, status = error(502, "agent_contract", "Invalid agent data. The workflow stopped.")
@@ -1807,12 +2012,10 @@ def read_upload(*, project_source=False):
             or "\\" in source
         ):
             raise ingest.InvalidDocument
-        if project_source and not source.lower().endswith(requirement_sources.FORMATS):
+        if not source.lower().endswith(ingest.FORMATS):
             return error(
                 415, "unsupported_media_type", "Use TXT, Markdown, PDF, DOCX, XLSX or JSON."
             )
-        if not project_source and not source.lower().endswith((".md", ".txt", ".pdf")):
-            return error(415, "unsupported_media_type", "Use PDF, Markdown or text.")
         data = upload.read(ingest.MAX_BYTES + 1)
     except RequestEntityTooLarge:
         return error(413, "too_large", "Maximum file size is 20 MiB.")
@@ -2183,6 +2386,144 @@ def delete_requirement_source(db, owner, identifier, did):
     return {"status": "deleting"}, 202
 
 
+def sharepoint_connector():
+    connector = sharepoint.grant(current_app.config, g.ai_subject)
+    if not connector:
+        raise sharepoint.Denied
+    return connector
+
+
+@ai_agent_bp.post("/research/sharepoint/preview")
+@owned(schema=sharepoint.File)
+def preview_sharepoint(db, owner, payload):
+    return serialize(sharepoint_connector().preview(db, rag_options(), owner, payload.path))
+
+
+@ai_agent_bp.post("/research/sharepoint/import")
+@owned(schema=research_urls.Confirm)
+def import_sharepoint(db, owner, payload):
+    try:
+        row, code = sharepoint_connector().confirm(db, rag_options(), owner, payload.preview_id)
+    except chat.Conflict:
+        return error(409, "preview_changed", "Preview expired or file changed. Preview again.")
+    return serialize(row), code
+
+
+def confluence_connector():
+    connector = confluence.grant(current_app.config, g.ai_subject)
+    if not connector:
+        raise confluence.Denied
+    return connector
+
+
+@ai_agent_bp.post("/research/confluence/preview")
+@owned(schema=confluence.Page)
+def preview_confluence(db, owner, payload):
+    return serialize(confluence_connector().preview(db, rag_options(), owner, payload.page_id))
+
+
+@ai_agent_bp.post("/research/confluence/import")
+@owned(schema=research_urls.Confirm)
+def import_confluence(db, owner, payload):
+    try:
+        row, code = confluence_connector().confirm(db, rag_options(), owner, payload.preview_id)
+    except chat.Conflict:
+        return error(409, "preview_changed", "Preview expired or page changed. Preview again.")
+    return serialize(row), code
+
+
+@ai_agent_bp.post("/research/urls/discover")
+@owned(schema=research_urls.Preview)
+def discover_research_urls(db, owner, payload):
+    return research_urls.discover(payload.url, current_app.config.get("AI_RESEARCH_URL_ROOTS", ""))
+
+
+@ai_agent_bp.post("/research/urls/preview")
+@owned(schema=research_urls.Preview)
+def preview_research_url(db, owner, payload):
+    return serialize(
+        research_urls.preview(
+            db,
+            rag_options(),
+            owner,
+            payload.url,
+            current_app.config.get("AI_RESEARCH_URL_ROOTS", ""),
+        )
+    )
+
+
+@ai_agent_bp.post("/research/urls/import")
+@owned(schema=research_urls.Confirm)
+def import_research_url(db, owner, payload):
+    try:
+        row, code = research_urls.confirm(
+            db,
+            rag_options(),
+            owner,
+            payload.preview_id,
+            current_app.config.get("AI_RESEARCH_URL_ROOTS", ""),
+        )
+    except chat.Conflict:
+        return error(409, "preview_changed", "Preview expired or source changed. Preview again.")
+    return serialize(row), code
+
+
+@ai_agent_bp.get("/research/monitoring")
+@owned
+def research_monitoring(db, owner, **kwargs):
+    return research.monitoring(db, owner, repository_access())
+
+
+@ai_agent_bp.get("/research/targets")
+@owned
+def research_targets(db, owner, **kwargs):
+    library = sharepoint.grant(current_app.config, g.ai_subject)
+    connector = confluence.grant(current_app.config, g.ai_subject)
+    return {
+        "confluence": connector.base if connector else None,
+        "sharepoint": library.base if library else None,
+        "targets": collection_targets(db),
+        "can_assign": agent_admin(),
+        "url_imports": bool(current_app.config.get("AI_RESEARCH_URL_ROOTS", "").strip()),
+    }
+
+
+@ai_agent_bp.get("/research/collections")
+@owned
+def research_collections(db, owner, cursor, limit):
+    return collection(
+        research.listing(db, owner, cursor, limit + 1, repository_access(), collection_targets(db)),
+        limit,
+        "collection_id",
+    )
+
+
+@ai_agent_bp.post("/research/collections")
+@owned(schema=research.Metadata)
+def create_collection(db, owner, payload):
+    return serialize(research.create(db, owner, payload)), 201
+
+
+@ai_agent_bp.post("/research/synthesis")
+@owned(schema=research.Synthesis)
+def synthesize_collections(db, owner, payload):
+    return research.synthesize(db, rag_options(), owner, payload, repository_access())
+
+
+@ai_agent_bp.post("/research/collections/<uuid:cid>/search")
+@owned(schema=research.Search)
+def search_collection(db, owner, cid, payload):
+    return research.search(db, rag_options(), owner, cid, payload, repository_access())
+
+
+@ai_agent_bp.put("/research/collections/<uuid:cid>")
+@owned(schema=research.Change)
+def update_collection(db, owner, cid, payload):
+    return serialize(
+        research.update(db, owner, cid, payload, repository_access(), collection_targets(db))
+    )
+
+
 @ai_agent_bp.post("/documents")
 @owned
 def upload_document(db, owner):
@@ -2193,16 +2534,32 @@ def upload_document(db, owner):
     return serialize(documents.with_preview(db, row)), code
 
 
+@ai_agent_bp.put("/research/sync/<uuid:did>")
+@owned(schema=research_sync.Schedule)
+def schedule_research(db, owner, did, payload):
+    return research_sync.schedule(db, owner, did, payload)
+
+
 @ai_agent_bp.get("/documents")
 @owned
 def list_documents(db, owner, cursor, limit):
     rows = documents.listing(db, owner, repository_access(), cursor, limit + 1)
-    profiles = assistants(db)
+    profiles = research_agents(db, owner)
+    schedules = {
+        s.pop("document_id"): s
+        for s in db.execute(
+            """SELECT document_id,auto_update,outcome,next_check FROM ai_research_sync
+        JOIN ai_documents USING(document_id) WHERE owner_id=%s AND document_id=ANY(%s::uuid[])""",
+            (owner, [row["document_id"] for row in rows]),
+        )
+    }
     for row in rows:
+        if row["document_id"] in schedules:
+            row["sync"] = schedules[row["document_id"]]
         assigned = [
             a
             for a in profiles.values()
-            if row["document_id"] in a.documents and row["scope"] in a.sources
+            if row["document_id"] in a.retrieval_documents and row["scope"] in a.sources
         ]
         row["projects"] = [a.name for a in assigned]
         row["project_ids"] = [a.id for a in assigned]

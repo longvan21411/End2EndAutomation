@@ -3,7 +3,7 @@ import { clearWebLink, webLink } from "./web-expert";
 import { DocumentInfo } from "./document-info";
 import { useState, useEffect } from "react";
 import { Bot, ChevronRight, Plus, Settings2 } from "lucide-react";
-import type { Api, DocumentRow } from "./api";
+import { documentFormats, type Api, type DocumentRow } from "./api";
 import { AgentVersions } from "./agent-versions";
 import { Playground } from "./playground";
 import { AgentMonitor } from "./agent-monitor";
@@ -274,6 +274,7 @@ export function Sources({ agent, api }: { agent: UserAgent; api: Api }) {
 }
 
 export function Agents({
+    trace,
     initialId,
     directory,
     choose,
@@ -283,6 +284,7 @@ export function Agents({
     logs,
     open,
 }: {
+    trace: (id: string) => void;
     initialId: string;
     directory: Directory;
     choose: (id: string) => void;
@@ -426,6 +428,7 @@ export function Agents({
                 {notice && <p role="status">{notice}</p>}
                 {busy && <p role="status">Loading document sources…</p>}
                 <SystemDetail
+                    refresh={refresh}
                     role={role}
                     directory={directory}
                     api={api}
@@ -475,7 +478,15 @@ export function Agents({
                     {actions(detail)}
                     {detail.selectable && detail.id !== "general" && (
                         <ProjectPolicy
-                            key={detail.id + detail.version}
+                            trace={trace}
+                            tokens={tokens}
+                            key={JSON.stringify([
+                                detail.id,
+                                detail.version,
+                                detail.effective_skills,
+                                directory.subject,
+                                directory.can_manage,
+                            ])}
                             api={api}
                             project={detail.id}
                             version={detail.version}
@@ -1102,7 +1113,7 @@ function Editor({
                         Upload and select a document
                         <input
                             type="file"
-                            accept=".pdf,.md,.txt"
+                            accept={documentFormats}
                             onChange={(e) => {
                                 const file = e.currentTarget.files?.[0];
                                 e.currentTarget.value = "";
@@ -1243,6 +1254,7 @@ function Editor({
                 api={api}
                 id={profile.id}
                 draft={draft}
+                research={!!profile.skills.research?.length}
                 creating={!item}
                 blocked={busy || uploading}
                 onBusy={setTesting}

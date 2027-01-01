@@ -120,7 +120,11 @@ export function ProjectInterfaces({ api, base, version, actions }: Workspace) {
         }
     }
     return (
-        <section aria-label="API contracts">
+        <section
+            id="project-interfaces"
+            tabIndex={-1}
+            aria-label="API contracts"
+        >
             <h3>API contracts</h3>
             <button disabled={busy} onClick={load}>
                 Load contracts

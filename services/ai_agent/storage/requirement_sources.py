@@ -1,19 +1,17 @@
 """Publish validated, owner-scoped requirement originals and their source locations."""
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..rag import ingest, requirement_parser
+from ..rag import ingest
 from . import chat, documents
 
 VERSION = "requirement-blocks-v1"
-FORMATS = (".txt", ".md", ".pdf", ".docx", ".xlsx", ".json")
+FORMATS = ingest.FORMATS
 FIELDS = """source_id,revision,filename,profile_revision,content_sha256,parser_version,
           status,block_count,gaps,created_at"""
 
@@ -31,23 +29,10 @@ class Failed(Exception):
 
 
 def parse(filename, data):
-    kind = Path(filename).suffix.lower().lstrip(".")
     try:
-        proc = subprocess.run(
-            [sys.executable, "-I", requirement_parser.__file__, kind],
-            input=data,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env={},
-            timeout=requirement_parser.SECONDS + 2,
-        )
-        if proc.returncode == 2:
-            raise Failed([])
-        if proc.returncode or len(proc.stdout) > requirement_parser.MAX_OUTPUT:
-            raise ingest.Unavailable
-        return json.loads(proc.stdout)
-    except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
-        raise ingest.Unavailable from exc
+        return ingest.parse_blocks(filename, data)
+    except ingest.InvalidDocument as exc:
+        raise Failed([]) from exc
 
 
 def cleanup(db, options, owner, project):

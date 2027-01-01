@@ -11,6 +11,17 @@ from ..storage.chat import Conflict
 
 ACTIONS = {
     "policy.read",
+    "dashboard.read",
+    "reports.read",
+    "reports.export",
+    "evaluation.review",
+    "plan.preview",
+    "plan.execute",
+    "plan.cancel",
+    "lessons.read",
+    "lessons.propose",
+    "lessons.review",
+    "lessons.withdraw",
     "trace.read",
     "trace.confirm",
     "trace.export",

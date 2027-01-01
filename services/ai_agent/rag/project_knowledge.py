@@ -116,14 +116,17 @@ class Workspace:
         return visible(self.db, self.agent, self.owner, self.repo)
 
 
+ACTIVE_SOURCE = """NOT b.withdrawn AND b.document_revision=d.revision AND
+        b.digest=d.content_hash AND b.expires_at>clock_timestamp()"""
+
+
 def inventory(db, agent, owner, repo):
     rows = db.execute(
         f"""SELECT d.document_id,d.source,d.scope,d.revision AS document_revision,
         d.content_hash AS digest,c.version,c.excerpt AS preview,
         coalesce(b.revision,0) AS revision,b.authority,b.category,b.audience,
         b.created_at,b.expires_at,b.withdrawn,
-        coalesce(NOT b.withdrawn AND b.document_revision=d.revision AND
-        b.digest=d.content_hash AND b.expires_at>clock_timestamp(),false) AS active
+        coalesce({ACTIVE_SOURCE},false) AS active
         FROM ai_documents d
         JOIN LATERAL (SELECT excerpt,version FROM ai_chunks
         WHERE document_id=d.document_id AND revision=d.revision ORDER BY ordinal LIMIT 1)c ON true

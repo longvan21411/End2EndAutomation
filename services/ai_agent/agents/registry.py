@@ -4,7 +4,7 @@ import json
 from hashlib import sha256
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter, model_validator
 
 from .domains import SPECIALISTS
 from .skills import SKILLS, SYSTEM, catalog_skills, manifest, skill_schemas, unavailable_skills
@@ -44,6 +44,20 @@ class Assistant(BaseModel):
         if not self.sources and not self.can("tool", "chat"):
             raise ValueError("Configure retrieval or chat")
         return self
+
+    # Request-local pins are never serialized into a shared profile or its version.
+    _collection_pins: dict[UUID, int] = PrivateAttr(default_factory=dict)
+
+    @property
+    def retrieval_documents(self):
+        return set(self.documents) | self._collection_pins.keys()
+
+    def bind_collection(self, pins):
+        if not pins:
+            return self
+        bound = self.model_copy()
+        bound._collection_pins = pins
+        return bound
 
     @property
     def sources(self):
@@ -185,7 +199,7 @@ def catalog(agents):
                 "model_timeout_seconds": a.model_timeout_seconds,
                 "instructions": a.instructions,
                 "skills": a.skills,
-                "document_count": None if a.id == "general" else len(a.documents),
+                "document_count": None if a.id == "general" else len(a.retrieval_documents),
             }
             for a in agents.values()
         ],

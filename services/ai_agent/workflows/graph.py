@@ -33,7 +33,7 @@ class InferenceFailure(Exception):
         self.response = response
 
 
-def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
+def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app, revalidate=None):
     wid = row["workflow_id"]
     owner = row["owner_id"]
     builder = StateGraph(State)
@@ -248,6 +248,8 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
     @node("review")
     def check(task: AgentInput):
         state = task.state
+        if revalidate:
+            revalidate()
         if lessons.QUERY.search(payload.message) and not lessons.supported(
             db, owner, repo, agent, state.get("evidence", [])
         ):
@@ -259,6 +261,8 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
     @node("respond")
     def respond(task: AgentInput):
         state = task.state
+        if revalidate:
+            revalidate()
         result = response.finalize(state, db, owner, repo, allowed, row["draft"], agent)
         if result is not None:
             stage(result)
@@ -285,8 +289,10 @@ def build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
     return builder
 
 
-def run(db, row, payload, history, lookup, invoke, allowed, repo, agent, app):
-    builder = build(db, row, payload, history, lookup, invoke, allowed, repo, agent, app)
+def run(db, row, payload, history, lookup, invoke, allowed, repo, agent, app, revalidate=None):
+    builder = build(
+        db, row, payload, history, lookup, invoke, allowed, repo, agent, app, revalidate
+    )
     # LangGraph checkpoints in a background pipeline. Sharing its connection with
     # node queries can race pipeline teardown while psycopg is fetching a row.
     with connect(app.config["AI_DATABASE"]) as checkpoints:
@@ -368,3 +374,26 @@ def _execute(graph, db, row, max_attempts):
             )
     ai.WORKFLOWS.labels("awaiting_approval" if snap.interrupts else status).inc()
     return store.get(db, owner, wid)
+
+
+def run_project_reads(roles, worker):
+    """Opt-in read graph. SQL owns leases and checkpoints, never graph state."""
+    if tuple(roles) not in (
+        ("requirements",),
+        ("requirements", "git"),
+        ("requirements", "tests"),
+        ("requirements", "git", "tests"),
+    ):
+        raise ValueError("Invalid read plan")
+    builder = StateGraph(dict)
+
+    def node(role, state):
+        worker(role)
+        return None
+
+    for role in roles:
+        builder.add_node(role, partial(node, role))
+        builder.add_edge(START if role == "requirements" else "requirements", role)
+        if role != "requirements" or len(roles) == 1:
+            builder.add_edge(role, END)
+    builder.compile().invoke({}, {"max_concurrency": 2})

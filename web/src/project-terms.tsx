@@ -39,7 +39,7 @@ export function ProjectTerms({ api, base, version }: Workspace) {
         }
     }
     return (
-        <section aria-label="Project terms">
+        <section id="project-terms" tabIndex={-1} aria-label="Project terms">
             <h3>Project terms</h3>
             <form
                 onSubmit={(e) => {

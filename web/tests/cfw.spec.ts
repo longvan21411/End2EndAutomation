@@ -5,6 +5,12 @@ import {
     type APIRequestContext,
 } from "@playwright/test";
 
+async function manualReview(page: Page) {
+    if (process.env.CFW_MANUAL_REVIEW !== "1") return;
+    test.setTimeout(0);
+    await page.pause();
+}
+
 async function open(page: Page, token: string, name = "CFW Agent") {
     await page.goto("/ai/");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
@@ -483,6 +489,8 @@ test("CFW frozen requirements and named reviewer access", async ({
             review ? process.env.TEST_REVIEWER! : process.env.TEST_ACCESS!,
             project,
         );
+        const summary = tab.getByRole("region", { name: "Project workspace" });
+        await expect(summary).toContainText("Overview ready");
         const panel = tab.getByRole("region", { name: "Requirement evidence" });
         await panel.getByText("Load active profile").click();
         await expect(
@@ -490,6 +498,12 @@ test("CFW frozen requirements and named reviewer access", async ({
                 exact: true,
             }),
         ).toBeVisible();
+        const records = await panel
+            .locator("select")
+            .first()
+            .locator("option")
+            .count();
+        await expect(summary).toContainText(records + " baselines and packets");
         await expect(panel.locator("option:checked").first()).toContainText(
             review ? "Packet" : "Baseline",
         );
@@ -512,7 +526,46 @@ test("CFW frozen requirements and named reviewer access", async ({
     await expect(matrix).toContainText("timeout · failed");
     await expect(matrix).toContainText("retry · missing");
     await expect(matrix).toContainText("passed · different build");
+    const plan = owner.getByRole("region", { name: "Verification plan" });
+    const pin = JSON.parse(process.env.TEST_CFW_PIN!);
+    await plan.getByLabel("Target build").fill("sha256:" + "b".repeat(64));
+    await plan.getByLabel("Target environment").fill("qa");
+    await plan.getByText("Optional Git evidence").click();
+    await plan.getByLabel("Repository ID").fill(pin.repository_id);
+    await plan.getByLabel("Pinned SHA").fill(pin.commit);
+    await plan.getByLabel("Source path").fill("demo.py");
+    for (const mode of ["cancel", "qa", "offline"]) {
+        if (mode === "offline")
+            await plan.getByLabel("Target environment").fill(mode);
+        await plan.getByText("Preview plan").click();
+        await expect(plan).toContainText("git · queued");
+        if (mode === "cancel") {
+            await plan.getByText("Cancel plan").click();
+            await expect(plan).toContainText("git · cancelled");
+            continue;
+        }
+        await plan.getByText("Confirm and execute").click();
+        await expect(plan).toContainText("git · complete");
+        await expect(plan).toContainText(pin.commit);
+        await expect(plan).toContainText(
+            mode === "qa" ? "timeout · failed" : "tests · unavailable",
+        );
+    }
+    const activity = page.getByRole("region", {
+        name: "Project activity report",
+    });
+    await activity
+        .getByLabel("Plan build digest")
+        .fill("sha256:" + "b".repeat(64));
+    await activity.getByLabel("Requirement profile revision").fill("1");
+    await activity.getByText("Load activity").click();
+    await expect(activity).toContainText("6 tasks");
+    await expect(activity).toContainText("7 attempts");
+    await expect(activity).toContainText("1 retry");
+    await expect(activity).toContainText("unavailable 2");
+    await expect(activity).toContainText("Known tokens 0");
     const reviewer = await inspect(other, true);
+    await manualReview(page);
     const trace = owner.getByRole("region", { name: "Lifecycle trace" });
     const review = reviewer.getByRole("region", { name: "Lifecycle trace" });
     for (const tab of [trace, review]) {
@@ -540,7 +593,19 @@ test("CFW frozen requirements and named reviewer access", async ({
     await expect(trace).toContainText("Implementation 1/2");
     await trace.getByRole("button", { name: "build/image" }).click();
     await expect(trace.getByLabel("Direction")).toHaveValue("reverse");
-    await expect(trace.getByRole("table")).toContainText("requirement/");
+    const links = trace.getByRole("table", {
+        name: "Lifecycle evidence links",
+    });
+    await expect(links).toContainText("requirement/");
+    await expect(links.getByRole("columnheader")).toHaveCount(3);
+    const originalSize = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: 780 });
+    expect(
+        await links.evaluate(
+            (el) => el.scrollWidth - el.parentElement!.clientWidth,
+        ),
+    ).toBeLessThanOrEqual(1);
+    await page.setViewportSize(originalSize);
     const download = page.waitForEvent("download");
     await trace.getByText("Export JSON").click();
     expect((await download).suggestedFilename()).toBe("trace.json");
@@ -558,11 +623,47 @@ test("CFW frozen requirements and named reviewer access", async ({
         await expect(panel).toContainText("Decision applies only");
         await expect(panel).toContainText("200 ms");
     }
+    await plan.getByText("Refresh progress").click();
+    await expect(plan).toContainText("requirements · stale");
+    await expect(plan).toContainText("git · complete");
     await trace.getByLabel("Root").fill("");
     await trace.getByText("Query trace").click();
     await expect(trace).toContainText("Stale links excluded");
     await expect(owner).toContainText("300 ms");
     await expect(reviewer).not.toContainText("300 ms");
+    // Hold a valid export until the requesting project is no longer mounted.
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    let ready!: () => void;
+    const intercepted = new Promise<void>((resolve) => {
+        ready = resolve;
+    });
+    const lateDownloads: string[] = [];
+    page.on("download", (file) => lateDownloads.push(file.suggestedFilename()));
+    await page.route("**/expert/trace/export", async (route) => {
+        const response = await route.fetch();
+        expect(response.ok()).toBeTruthy();
+        ready();
+        await hold;
+        await route.fulfill({ response }).catch(() => {});
+    });
+    await trace.getByText("Export JSON").click();
+    await intercepted;
+    const cancelled = page.waitForEvent("requestfailed", (r) =>
+        r.url().endsWith("/expert/trace/export"),
+    );
+    await page.getByText("← User Agents").click();
+    release();
+    await cancelled;
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "FLeaT Agent" })
+        .getByText("View details")
+        .click();
+    await expect(trace).toHaveCount(0);
+    expect(lateDownloads).toEqual([]);
     await other.close();
 });
 
@@ -762,6 +863,53 @@ test("CFW incident confidence falls with contrary evidence", async ({
     await expect(panel).toContainText("Root cause unconfirmed");
 });
 
+test("CFW lesson requires review and can be withdrawn", async ({
+    page,
+    browser,
+}) => {
+    await open(page, process.env.TEST_ACCESS!, "cfw_build");
+    await page.getByText("Load assigned repositories").click();
+    await page.getByText("Load pipelines").click();
+    const panel = page.getByRole("region", { name: "Incident timeline" });
+    await panel.getByLabel("Build digest").fill("sha256:" + "b".repeat(64));
+    await panel.getByLabel("From").fill("2026-01-01T00:00:00Z");
+    await panel.getByLabel("Through").fill("2026-01-01T02:00:00Z");
+    const analyze = panel.getByText("Analyze incident");
+    await analyze.click();
+    const summary = "Compare retry counts.";
+    await panel
+        .getByLabel("Correction summary")
+        .fill(summary + " token=private");
+    await expect(panel).toContainText(summary + " [redacted]");
+    await panel.getByLabel("Expires (UTC)").fill("2090-01-01T00:00");
+    await panel.getByText("Propose correction").click();
+    await expect(panel).toContainText("Correction submitted");
+    const lessons = page.getByRole("region", { name: "Project lessons" });
+    await lessons.getByText("Approved lessons").click();
+    await expect(lessons).toContainText("No visible lessons");
+    const reviewer = await browser.newPage();
+    await open(reviewer, process.env.TEST_REVIEWER!, "cfw_build");
+    await reviewer.getByText("Review queue", { exact: true }).click();
+    await expect(
+        reviewer.getByText(summary + " [redacted]", { exact: true }),
+    ).toBeVisible();
+    await reviewer.getByLabel("Lesson rationale").fill("Checked outage");
+    await reviewer.getByText("Approve lesson", { exact: true }).click();
+    await expect(reviewer.getByText("No visible lessons.")).toBeVisible();
+    await reviewer.close();
+    await analyze.click();
+    await expect(panel).toContainText(summary);
+    await lessons.getByText("Approved lessons").click();
+    await lessons.getByLabel("Lesson rationale").fill("Resolved");
+    await lessons.getByText("Withdraw lesson").click();
+    await expect(lessons).toContainText("No visible lessons");
+    await lessons.getByText("Decision history").click();
+    await expect(lessons).toContainText("withdraw Resolved");
+    await analyze.click();
+    await expect(panel).toContainText("Root cause unconfirmed");
+    await expect(panel).not.toContainText(summary);
+});
+
 test("CFW journey distinguishes static state from measured viewports", async ({
     page,
 }) => {
@@ -781,4 +929,236 @@ test("CFW journey distinguishes static state from measured viewports", async ({
     await expect(panel).toContainText("button-name");
     await expect(panel).toContainText("Manual keyboard");
     await expect(panel.locator("img")).toHaveCount(0);
+});
+
+test("CFW dashboard matches native permissions for each account", async ({
+    request,
+}) => {
+    for (const token of [
+        process.env.TEST_ACCESS,
+        process.env.TEST_REVIEWER,
+        process.env.TEST_READER,
+    ]) {
+        const headers = { Authorization: "Bearer " + token };
+        const agents = await request.get("/api/ai-agent/agents/management", {
+            headers,
+        });
+        const agent = (await agents.json()).user.find(
+            (a: { id: string }) => a.id === "cfw_build",
+        );
+        if (!agent?.selectable) {
+            const denied = await request.get(
+                "/api/ai-agent/agents/cfw_build/expert/overview?configuration_version=" +
+                    "a".repeat(64),
+                { headers },
+            );
+            expect(denied.status()).toBe(403);
+            continue;
+        }
+        const root = "/api/ai-agent/agents/cfw_build/";
+        const config = "?configuration_version=" + agent.version;
+        const get = async (path: string) => {
+            const response = await request.get(root + path, { headers });
+            expect(response.ok(), path + " " + response.status()).toBeTruthy();
+            return response.json();
+        };
+        const { result } = await get("expert/overview" + config);
+        const sources = await get("expert/sources" + config);
+        const repos = await get("git/repositories");
+        const lessons = await get("expert/lessons" + config);
+        const counts = Object.fromEntries(
+            result.items.map((card: { panel: string; count: number }) => [
+                card.panel,
+                card.count,
+            ]),
+        );
+        expect(counts).toEqual({
+            knowledge: sources.result.items.filter(
+                (d: { active: boolean }) => d.active,
+            ).length,
+            repository: repos.items.filter((r: { grants: string[] }) =>
+                r.grants.includes("git_file_read"),
+            ).length,
+            lessons: lessons.result.items.length,
+        });
+        expect(result.capabilities.admin).toBe(
+            token === process.env.TEST_ACCESS,
+        );
+    }
+});
+
+test("CFW dashboard keyboard, retry, denial and delayed project switch", async ({
+    page,
+}) => {
+    await page.addInitScript({ path: "node_modules/axe-core/axe.min.js" });
+    const pattern = "**/expert/overview?*";
+    await page.route(pattern, (route) => route.abort(), { times: 1 });
+    await open(page, process.env.TEST_ACCESS!, "cfw_build");
+    const workspace = page.getByRole("region", { name: "Project workspace" });
+    await expect(workspace).toContainText("Overview unavailable");
+    await workspace.getByRole("button", { name: "Retry overview" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(workspace).toContainText("Overview ready");
+    await expect(workspace).toContainText("Builds");
+    const refresh = workspace.getByRole("button", { name: "Refresh overview" });
+    await expect(refresh).toBeFocused();
+    const refreshed = page.waitForResponse(pattern);
+    await page.keyboard.press("Enter");
+    await refreshed;
+    await expect(refresh).toBeFocused();
+    await manualReview(page);
+    await page.setViewportSize({ width: 360, height: 780 });
+    expect(
+        await workspace.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    expect(
+        await workspace.evaluate(async (el) =>
+            (await (window as any).axe.run(el)).violations.map(
+                (v: any) => v.id,
+            ),
+        ),
+    ).toEqual([]);
+    await workspace.getByRole("link", { name: "Repository" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(
+        page.getByRole("region", { name: "Repository evidence" }),
+    ).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByText("Load assigned repositories")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByText("Load pipelines")).toBeVisible();
+    await page.route(
+        pattern,
+        (route) =>
+            route.fulfill({
+                status: 403,
+                json: { error: { code: "agent_denied" } },
+            }),
+        { times: 1 },
+    );
+    await workspace.getByText("Refresh overview").click();
+    await expect(workspace).toHaveCount(0);
+    await expect(
+        page.getByRole("button", { name: "Project policy", exact: true }),
+    ).toBeFocused();
+    await expect(page.getByText("Load pipelines")).toHaveCount(0);
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+        release = resolve;
+    });
+    await page.route(pattern, async (route) => {
+        const response = await route.fetch();
+        await hold;
+        await route.fulfill({ response }).catch(() => {});
+    });
+    const pending = page.waitForRequest(pattern);
+    await page
+        .getByRole("button", { name: "Project policy", exact: true })
+        .click();
+    await pending;
+    await expect(workspace).toContainText("Loading overview");
+    await page.getByText("← User Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({ hasText: "FLeaT Agent" })
+        .getByText("View details")
+        .click();
+    release();
+    await page
+        .getByRole("button", { name: "Project policy", exact: true })
+        .click();
+    await expect(page.getByText("Refresh project policy")).toBeVisible();
+    await expect(workspace).toHaveCount(0);
+    await expect(page.getByText("Load pipelines")).toHaveCount(0);
+    await page.getByText("← User Agents").click();
+    await expect(
+        page.getByText("Project overview", { exact: true }),
+    ).toHaveCount(0);
+});
+
+test("CFW personal report reconciles drill-down and refuses revoked export", async ({
+    page,
+    request,
+}) => {
+    const name = "cfw_metrics";
+    const headers = { Authorization: "Bearer " + process.env.TEST_ACCESS };
+    const root = "/api/ai-agent";
+    const sid = await request.post(root + "/sessions", {
+        headers,
+        data: { agent_id: name },
+    });
+    const chat = await request.post(root + "/chat", {
+        headers,
+        data: {
+            session_id: (await sid.json()).session_id,
+            message: "REPORT-CANARY-993",
+        },
+    });
+    expect(chat.status()).toBe(200);
+    const report = page.getByRole("region", {
+        name: "Project activity report",
+    });
+    async function load() {
+        if (page.url().startsWith("http"))
+            await page.evaluate(() => sessionStorage.clear());
+        await open(page, process.env.TEST_ACCESS!, name);
+        const result = page.waitForResponse("**/expert/reports/query");
+        await report.getByText("Load activity").click();
+        const response = await result;
+        expect(await response.text()).not.toContain("REPORT-CANARY");
+        const { result: data } = await response.json();
+        await expect(report).toContainText("1 of 1 workflows completed");
+        await report.getByText("Slowest retained requests").click();
+        return data;
+    }
+    const first = await load();
+    await report.getByText("Flask Requests").first().click();
+    await expect(
+        page.getByText("Request · " + first.links[0].request),
+    ).toBeVisible();
+    await load();
+    await report.getByText("Token detail").first().click();
+    await expect(page.getByText("Prompt token analysis")).toBeVisible();
+    await expect(
+        page.getByText("REPORT-CANARY-993", { exact: true }).first(),
+    ).toBeVisible();
+    await load();
+    await report.getByLabel("Approved evaluation ID").fill("0".repeat(32));
+    await report.getByText("Compare builds").click();
+    await expect(
+        report.getByRole("table", { name: "Paired evaluation" }),
+    ).toContainText("Recall 0.50");
+    await expect(report).toContainText("observations missing");
+    await expect(report).toContainText("failed isolation");
+    const data = await load();
+    const download = page.waitForEvent("download");
+    await report.getByText("Export aggregates").click();
+    expect((await download).suggestedFilename()).toBe("project-activity.json");
+    const policy = root + "/agents/" + name + "/expert/policy";
+    let decision_id;
+    for (const intent of ["propose", "approve", "apply"]) {
+        const res = await request.put(policy, {
+            headers: {
+                Authorization:
+                    "Bearer " +
+                    (intent === "approve"
+                        ? process.env.TEST_REVIEWER
+                        : process.env.TEST_ACCESS),
+                "Idempotency-Key": crypto.randomUUID(),
+            },
+            data: {
+                intent,
+                decision_id,
+                actions: ["policy.read"],
+                expected_revision: 1,
+                configuration_version: data.filters.configuration_version,
+            },
+        });
+        expect(res.status()).toBe(200);
+        decision_id = (await res.json()).result.decision_id;
+    }
+    const denied = page.waitForResponse("**/reports/export");
+    await report.getByText("Export aggregates").click();
+    expect((await denied).status()).toBe(403);
+    await expect(report).toHaveCount(0);
 });

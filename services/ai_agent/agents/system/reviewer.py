@@ -8,7 +8,13 @@ from .research import digest
 
 
 def verify(db, owner, repo, candidate, agent=None):
-    ref = candidate["citation"]
+    excerpt = canonical_excerpt(db, owner, repo, candidate["citation"], agent)
+    if excerpt and digest(excerpt) == candidate.get("digest"):
+        return excerpt
+    return None
+
+
+def canonical_excerpt(db, owner, repo, ref, agent):
     try:
         document = UUID(ref["document_id"])
         ordinal = int(ref["chunk_id"])
@@ -17,15 +23,21 @@ def verify(db, owner, repo, candidate, agent=None):
             return None
     except (KeyError, TypeError, AttributeError, ValueError):
         return None
-    if agent and agent.id != "general" and document not in agent.documents:
+    if agent and agent.id != "general" and document not in agent.retrieval_documents:
+        return None
+    if (
+        agent
+        and document in agent._collection_pins
+        and agent._collection_pins[document] != revision
+    ):
         return None
     row = db.execute(
         f"""SELECT source,locator,excerpt,scope FROM ai_chunks
         JOIN ai_documents USING(document_id,revision)
-        WHERE {ACCESS} AND document_id=%s AND revision=%s AND ordinal=%s""",
+        WHERE {ACCESS} AND status='ready' AND document_id=%s AND revision=%s AND ordinal=%s""",
         (owner, repo, document, revision, ordinal),
     ).fetchone()
-    if not row or digest(row["excerpt"]) != candidate["digest"]:
+    if not row:
         return None
     if agent and row["scope"] not in agent.sources:
         return None
@@ -119,6 +131,12 @@ def check(state, db, owner, repo, allowed, agent=None):
     refs = state.get("evidence", [])
     if refs and retrieve.visible(db, owner, repo, refs, agent) != refs:
         return {"review_outcome": "stale"}
+    if agent and agent._collection_pins:
+        for ref in refs:
+            if UUID(ref["document_id"]) in agent._collection_pins:
+                citation = {k: v for k, v in ref.items() if k != "reference"}
+                if not canonical_excerpt(db, owner, repo, citation, agent):
+                    return {"review_outcome": "stale"}
     return {"review_outcome": "accepted"}
 
 

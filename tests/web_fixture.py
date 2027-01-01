@@ -91,6 +91,13 @@ def main():
         AI_AGENT_TOKEN="",
         AI_AGENT_TOOL_PERMISSIONS="",
         AI_AGENT_ADMINS="browser",
+        AI_RESEARCH_URL_ROOTS="https://docs.example.org/manual/",
+        AI_CONFLUENCE_SITE="https://example.atlassian.net",
+        AI_CONFLUENCE_CLOUD_ID="12345678-1234-1234-1234-123456789012",
+        AI_CONFLUENCE_SPACES="42",
+        AI_CONFLUENCE_TOKENS=json.dumps({"browser": secrets.token_hex(24)}),
+        AI_SHAREPOINT_LIBRARY="https://example.sharepoint.com/sites/demo/Shared Documents",
+        AI_SHAREPOINT_TOKENS=json.dumps({"browser": secrets.token_hex(24)}),
         AI_SCHEDULED_SUBJECTS="browser",
         AI_AGENT_APPROVERS="browser,reviewer",
         BMF_OPTIONS={},
@@ -112,7 +119,44 @@ def main():
         if os.getenv("AI_WEB_GREP") == "CFW" or not os.getenv("AI_WEB_GREP")
         else {}
     )
-    with make_server("127.0.0.1", 0, app, threaded=True) as server:
+    from unittest.mock import patch
+
+    from services.ai_agent.agents import project_tests
+
+    read = project_tests.read
+
+    def test_service(ctx, query, *args):
+        if ctx.agent.id == "cfw_requirements" and query.environment == "offline":
+            raise TimeoutError
+        return read(ctx, query, *args)
+
+    with (
+        patch.object(project_tests, "read", test_service),
+        patch(
+            "services.ai_agent.storage.sharepoint.download", return_value=b"Orchid file procedures"
+        ),
+        patch(
+            "services.ai_agent.storage.confluence.request_page",
+            return_value={
+                "id": "123",
+                "spaceId": "42",
+                "status": "current",
+                "title": "Orchid wiki",
+                "_links": {"base": "https://example.atlassian.net/wiki"},
+                "version": {"number": 7},
+                "body": {"storage": {"value": "<p>Orchid wiki procedures</p>"}},
+            },
+        ),
+        patch(
+            "services.ai_agent.storage.research_urls.fetch",
+            side_effect=lambda url, kind: (
+                b'<a href="start">Guide</a><a href="/other/file.txt">Other</a>'
+                if url.endswith("/manual/")
+                else b"<p>Orchid public manual</p>"
+            ),
+        ),
+        make_server("127.0.0.1", 0, app, threaded=True) as server,
+    ):
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:

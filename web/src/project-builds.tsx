@@ -24,6 +24,7 @@ type Result = {
     }[];
 };
 type Source = {
+    scope: string;
     document_id: string;
     revision: number;
     source: string;
@@ -182,6 +183,7 @@ export function ProjectBuilds({
                             version,
                             snapshot,
                             docs: incidents,
+                            actions,
                             pipelines: sources,
                         }}
                     />

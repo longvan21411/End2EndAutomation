@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
     locationOf,
+    documentLocation,
     inspectWorkflow,
     errorText,
     type Api,
@@ -148,12 +149,7 @@ function IndexSummary({
                                 <details key={ordinal} open={i === 0}>
                                     <summary>
                                         Chunk {ordinal + 1} ·{" "}
-                                        {locator.page
-                                            ? "Page " + locator.page
-                                            : "Lines " +
-                                              locator.line_start +
-                                              "–" +
-                                              locator.line_end}
+                                        {documentLocation(locator)}
                                     </summary>
                                     <p>{excerpt}</p>
                                 </details>
@@ -215,7 +211,10 @@ export function Documents({
                     <Upload /> Upload
                 </button>
             </div>
-            <p>PDF, Markdown or plain text · Up to 20 MiB per file</p>
+            <p>
+                PDF, Markdown, TXT, DOCX, XLSX or JSON · Up to 20 MiB per file ·
+                Spreadsheet formulas skipped
+            </p>
             <GitMonitor view="documents" api={api} refresh={items.length} />
             <WebMonitor view="documents" api={api} refresh={items.length} />
             {result && (

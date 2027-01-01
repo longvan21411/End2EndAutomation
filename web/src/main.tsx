@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import {
     service,
+    documentFormats,
     inspectWorkflow,
     errorText,
     type AgentEvent,
@@ -929,6 +930,9 @@ function Workspace({
                                         }
                                     >
                                         <Agents
+                                            trace={(id) =>
+                                                navigate("Flask Requests", id)
+                                            }
                                             initialId={jump}
                                             directory={directory}
                                             choose={startAgent}
@@ -1219,7 +1223,7 @@ function Workspace({
                 type="file"
                 hidden
                 ref={file}
-                accept=".pdf,.md,.txt"
+                accept={documentFormats}
                 onChange={(e) => {
                     const upload = e.target.files?.[0];
                     e.target.value = "";

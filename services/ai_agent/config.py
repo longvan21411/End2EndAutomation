@@ -49,6 +49,18 @@ def load_config() -> dict:
         "AI_AGENT_USER_TOKENS": values.get("AI_AGENT_USER_TOKENS") or "{}",
         "AI_SCHEDULED_SUBJECTS": values.get("AI_SCHEDULED_SUBJECTS", ""),
         "AI_AGENT_ADMINS": values.get("AI_AGENT_ADMINS", ""),
+        "AI_RESEARCH_URL_ROOTS": values.get("AI_RESEARCH_URL_ROOTS", ""),
+        **{
+            key: values.get(key, "")
+            for key in (
+                "AI_CONFLUENCE_SITE",
+                "AI_CONFLUENCE_CLOUD_ID",
+                "AI_CONFLUENCE_SPACES",
+                "AI_CONFLUENCE_TOKENS",
+                "AI_SHAREPOINT_LIBRARY",
+                "AI_SHAREPOINT_TOKENS",
+            )
+        },
         "AI_EXPLORER_ADMINS": values.get("AI_EXPLORER_ADMINS", ""),
         "AI_BROWSER_TARGETS": values.get("AI_BROWSER_TARGETS") or "[]",
         "AI_UI_INSPECTION_GRANTS": values.get("AI_UI_INSPECTION_GRANTS") or "[]",
@@ -57,6 +69,7 @@ def load_config() -> dict:
         "AI_UI_MODEL_RATES": values.get("AI_UI_MODEL_RATES") or "{}",
         "AI_TEST_TARGETS": values.get("AI_TEST_TARGETS") or "[]",
         "AI_USER_AGENTS": values.get("AI_USER_AGENTS", ""),
+        "AI_CFW_EVALUATIONS": values.get("AI_CFW_EVALUATIONS", "{}"),
         "AI_REQUIREMENT_EVIDENCE": values.get("AI_REQUIREMENT_EVIDENCE", "[]"),
         "AI_REQUIREMENT_OBSERVATIONS": values.get("AI_REQUIREMENT_OBSERVATIONS", "[]"),
         "AI_AGENT_TOOL_PERMISSIONS": values.get("AI_AGENT_TOOL_PERMISSIONS", ""),

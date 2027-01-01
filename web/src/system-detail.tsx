@@ -1,3 +1,5 @@
+import { ResearchCollections } from "./research-collections";
+import { ResearchMonitor } from "./research-monitor";
 import { UiWorkspace, uiTabs } from "./ui-workspace";
 import { WebExpert, webLink, webTabs } from "./web-expert";
 import { GitMonitor } from "./git-monitor";
@@ -13,6 +15,7 @@ import { AgentVersions } from "./agent-versions";
 
 type Profile = Directory["user"][number];
 type Props = {
+    refresh: () => Promise<void>;
     directory: Directory;
     role: Directory["system"][number];
     api: Api;
@@ -27,6 +30,7 @@ type Props = {
 };
 
 export function SystemDetail({
+    refresh,
     directory,
     role,
     api,
@@ -86,6 +90,7 @@ export function SystemDetail({
         "Overview",
         "Skills",
         "Permissions",
+        ...(role.id === "research" ? ["Knowledge Base"] : []),
         ...(role.id === "git"
             ? [
                   "Knowledge",
@@ -156,6 +161,13 @@ export function SystemDetail({
                     <b>{effective.length}</b>Effective for you
                 </div>
             </div>
+            {role.id === "research" && tab === "Knowledge Base" && (
+                <ResearchCollections
+                    key={directory.subject}
+                    api={api}
+                    onSaved={refresh}
+                />
+            )}
             {ui && [...uiTabs, "Overview"].includes(tab) && (
                 <UiWorkspace
                     key={[
@@ -438,6 +450,9 @@ export function SystemDetail({
             )}
             {!ui && (tab === "History" || tab === "Settings") && (
                 <>
+                    {role.id === "research" && (
+                        <ResearchMonitor key={directory.subject} api={api} />
+                    )}
                     <h3>Configuration history · {profile.name}</h3>
                     {profile.profile && profile.revision !== undefined ? (
                         <AgentVersions

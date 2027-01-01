@@ -1650,3 +1650,245 @@ test("sidebar restores Flask Requests and returns mobile focus", async ({
     await expect(open).toBeFocused();
     await expect(sidebar).toBeHidden();
 });
+
+test("Research collections assign pinned knowledge and archive without deleting files", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    await button(page, "Documents").click();
+    const upload = page.waitForEvent("filechooser");
+    await button(page, "Upload").click();
+    await (
+        await upload
+    ).setFiles({
+        name: "orchid.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Orchid release handbook ships Friday."),
+    });
+    await expect(
+        page.getByRole("region", { name: "Indexing result" }),
+    ).toContainText("Indexing complete");
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({
+            has: page.getByRole("heading", {
+                name: "Research Agent",
+                exact: true,
+            }),
+        })
+        .getByText("View details")
+        .click();
+    await button(page, "Knowledge Base").click();
+    const panel = page.getByRole("region", { name: "Research knowledge base" });
+    await panel.getByLabel("Collection name").fill("Orchid guides");
+    const url = panel.getByLabel("Public HTTPS URL");
+    const sourcePicker = panel.getByLabel("Import source");
+    await sourcePicker.selectOption("sharepoint");
+    await panel.getByLabel("SharePoint file path").fill("Team/Guide.txt");
+    await button(page, "Preview file").click();
+    await expect(panel).toContainText("Orchid file procedures");
+    await button(page, "Import document").click();
+    await expect(panel).toContainText(
+        "Imported https://example.sharepoint.com/sites/demo/",
+    );
+    await sourcePicker.selectOption("wiki");
+    await panel.getByLabel("Confluence page ID").fill("123");
+    await button(page, "Preview page").click();
+    await expect(panel).toContainText("Orchid wiki procedures");
+    await button(page, "Import document").click();
+    await expect(panel).toContainText(
+        "Imported https://example.atlassian.net/wiki",
+    );
+    await sourcePicker.selectOption("url");
+    await url.fill("https://docs.example.org/other/guide.md");
+    await button(page, "Preview URL").click();
+    await expect(panel.getByRole("alert")).toContainText(
+        "approved HTTPS directory",
+    );
+    await expect(button(page, "Import document")).toHaveCount(0);
+    await url.fill("https://docs.example.org/manual/");
+    await button(page, "Discover links").click();
+    const links = panel.getByLabel("Discovered document");
+    await expect(links.locator("option")).toHaveCount(2);
+    await links.selectOption("https://docs.example.org/manual/start");
+    await button(page, "Preview URL").click();
+    await expect(panel).toContainText("Orchid public manual");
+    await button(page, "Import document").click();
+    await expect(panel).toContainText(
+        "Imported https://docs.example.org/manual/start",
+    );
+    await links.selectOption("https://docs.example.org/manual/start");
+    await button(page, "Preview URL").click();
+    await expect(panel).toContainText("Already indexed · revision 1");
+    await button(page, "Use existing document").click();
+    await expect(panel).toContainText(
+        "Already indexed as https://docs.example.org/manual/start",
+    );
+    const files = panel.getByLabel("Upload documents");
+    const sample = {
+        name: "guide.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+            '{"title":"Orchid release handbook ships Monday."}',
+        ),
+    };
+    await files.setInputFiles(
+        Array.from({ length: 6 }, (_, i) => ({ ...sample, name: i + ".json" })),
+    );
+    await expect(panel.getByRole("alert")).toContainText("up to 5 files");
+    await files.setInputFiles([
+        { ...sample, name: "broken.json", buffer: Buffer.from("{") },
+        sample,
+    ]);
+    await expect(panel).toContainText("broken.json · Check file content");
+    await expect(panel).toContainText("guide.json · Indexed");
+    await expect(panel.getByLabel("Collection name")).toHaveValue(
+        "Orchid guides",
+    );
+    await panel.getByLabel("Category").selectOption("architecture");
+    await button(page, "Create collection").click();
+    const search = panel.getByRole("search", { name: "Saved collection" });
+    await expect(search).toBeVisible();
+    const doc = panel.getByLabel(/orchid.txt/);
+    await expect(panel.getByLabel(/guide.json/)).not.toBeChecked();
+    const updates = panel
+        .getByRole("group", { name: "Automatic updates" })
+        .getByLabel(/manual\/start/);
+    await updates.click();
+    await expect(updates).toBeChecked();
+    const imported = panel.getByRole("checkbox", {
+        name: /manual\/start.*revision/,
+    });
+    await imported.check();
+    await doc.check();
+    const agent = panel.getByLabel(/FLeaT Agent/);
+    await agent.check();
+    await button(page, "Save collection").click();
+    await expect(panel).toContainText("revision 2");
+    await button(page, "Reload collections").click();
+    await expect(doc).toBeChecked();
+    await expect(agent).toBeChecked();
+    await expect(imported).toBeChecked();
+    await expect(updates).toBeChecked();
+    await search.getByLabel("Search terms").fill("release handbook");
+    await button(page, "Search collection").click();
+    await expect(search.getByRole("listitem").first()).toContainText(
+        "Orchid release handbook",
+    );
+    await expect(search).toContainText("orchid.txt");
+    await expect(search).not.toContainText("guide.json");
+    const picker = panel.getByRole("combobox", {
+        name: "Collection",
+        exact: true,
+    });
+    await picker.selectOption("");
+    await panel.getByLabel("Collection name").fill("Batch notes");
+    await button(page, "Create collection").click();
+    await expect(search).toBeVisible();
+    await panel.getByLabel(/guide.json/).check();
+    await button(page, "Save collection").click();
+    await expect(search).toBeVisible();
+    await search.getByLabel("Orchid guides").check();
+    await search.getByLabel("Search terms").fill("Orchid");
+    await button(page, "Synthesize collections").click();
+    await expect(search).toContainText("Possible conflict");
+    const comparisons = search.getByRole("link", { name: /^Compare source / });
+    await expect(comparisons).toHaveCount(2);
+    const claims = [];
+    for (const link of await comparisons.all()) {
+        const target = await link.getAttribute("href");
+        expect(target).toMatch(/^#research-source-\d+$/);
+        claims.push(await search.locator(target! + " p").innerText());
+    }
+    expect(claims.sort()).toEqual([
+        "Orchid release handbook ships Friday.",
+        "Orchid release handbook ships Monday.",
+    ]);
+    await expect(
+        search.getByRole("link", { name: "Source 1", exact: true }),
+    ).toHaveAttribute("href", "#research-source-1");
+    const sources = search.locator("ol");
+    await expect(sources).toContainText("Freshness unknown");
+    await expect(sources).toContainText("ships Friday");
+    await expect(sources).toContainText("ships Monday");
+    await expect(sources).toContainText("Orchid guides");
+    await expect(sources).toContainText("Batch notes");
+    await expect(sources).toContainText("guide.json");
+    await expect(sources).toContainText("orchid.txt");
+    await picker.selectOption({ label: "Orchid guides" });
+    await panel.getByLabel(/Archived/).check();
+    await button(page, "Save collection").click();
+    await expect(panel).toContainText("revision 3");
+    await expect(search).toHaveCount(0);
+    await expect(agent).not.toBeChecked();
+    await expect(doc).toBeChecked();
+    await page
+        .locator(".system-detail")
+        .getByRole("button", { name: "History", exact: true })
+        .click();
+    const monitor = page.getByRole("region", { name: "Research monitoring" });
+    await expect(monitor).toContainText("1 Archived");
+    await expect(monitor).toContainText("1 with automatic updates");
+    await button(page, "Refresh monitoring").click();
+    await expect(monitor).toContainText("recorded embedding tokens");
+    await button(page, "Documents").click();
+    await expect(button(page, "View index for orchid.txt")).toBeVisible();
+    await button(page, "Agent Management").click();
+    await button(page, "Create User Agent").click();
+    await page.getByLabel("Agent ID", { exact: true }).fill("orchid_trial");
+    await page.getByLabel("Display name").fill("Orchid Trial");
+    await page.getByLabel("Project instructions").fill("Use evidence.");
+    await page.getByLabel("chat", { exact: true }).uncheck();
+    await page.getByLabel("knowledge", { exact: true }).check();
+    const trial = page.locator(".playground");
+    await trial.locator("summary").first().click();
+    await trial.getByLabel("Test collection").selectOption({
+        label: "Batch notes · revision 2 only",
+    });
+    await trial.getByLabel("Test prompt").fill("Orchid release handbook");
+    await button(page, "Run test").click();
+    await expect(trial.getByLabel("Collection diagnostics")).toContainText(
+        "1 of 1 eligible documents matched",
+    );
+    await trial.getByText(/Retrieved document excerpts/).click();
+    await expect(trial).toContainText("ships Monday");
+    await expect(trial).not.toContainText("ships Friday");
+});
+
+test("Research collections stay private for a restricted reader", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_READER!);
+    await button(page, "Agent Management").click();
+    await button(page, "System Agents").click();
+    await page
+        .locator(".agent-grid article")
+        .filter({
+            has: page.getByRole("heading", {
+                name: "Research Agent",
+                exact: true,
+            }),
+        })
+        .getByText("View details")
+        .click();
+    await button(page, "Knowledge Base").click();
+    const panel = page.getByRole("region", { name: "Research knowledge base" });
+    await panel.getByLabel("Collection name").fill("Reader notes");
+    await expect(panel.getByLabel("Import source")).toHaveCount(0);
+    await expect(
+        panel.getByRole("option", { name: /Orchid guides/ }),
+    ).toHaveCount(0);
+    await button(page, "Create collection").click();
+    await expect(panel).toContainText("Only administrators");
+    await expect(panel.getByLabel(/orchid.txt/)).toHaveCount(0);
+    await expect(panel.getByText("Assign to User Agents")).toHaveCount(0);
+    await page
+        .locator(".system-detail")
+        .getByRole("button", { name: "History", exact: true })
+        .click();
+    const monitor = page.getByRole("region", { name: "Research monitoring" });
+    await expect(monitor).toContainText("0 Archived");
+    await expect(monitor).toContainText("No scheduled imports.");
+});

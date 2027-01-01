@@ -222,12 +222,13 @@ export function ProjectTrace({
                             </p>
                         ))}
                     </details>
-                    <table>
+                    <table className="project-trace-table">
+                        <caption>Lifecycle evidence links</caption>
                         <thead>
                             <tr>
-                                <th>Follow source</th>
-                                <th>Reverse from target</th>
-                                <th>State</th>
+                                <th scope="col">Follow source</th>
+                                <th scope="col">Reverse from target</th>
+                                <th scope="col">State</th>
                             </tr>
                         </thead>
                         <tbody>

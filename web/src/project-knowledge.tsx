@@ -77,7 +77,11 @@ export function ProjectKnowledge(props: Workspace) {
         }
     }
     return (
-        <section aria-label="Project evidence">
+        <section
+            id="project-knowledge"
+            tabIndex={-1}
+            aria-label="Project evidence"
+        >
             <h3>Project evidence</h3>
             <button disabled={busy} onClick={() => load(false)}>
                 Check assignments

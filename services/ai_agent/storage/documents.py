@@ -122,7 +122,16 @@ def remove(db, options, owner, did):
 
 
 def index(
-    db, options, owner, source, data, *, force=False, publication=None, expected_revision=None
+    db,
+    options,
+    owner,
+    source,
+    data,
+    *,
+    force=False,
+    publication=None,
+    expected_revision=None,
+    provider=None,
 ):
     # Serialize writes in this owner's namespace, including duplicate checks.
     lock(db, f"documents:{owner}")
@@ -241,6 +250,14 @@ def index(
                 RETURNING {FIELDS}""",
                 (rev, checksum, len(chunks), embedding_tokens, did),
             ).fetchone()
+            if provider:
+                db.execute(
+                    """INSERT INTO ai_research_sync(document_id,provider,next_check,outcome)
+                    VALUES (%s,%s,now()+interval '1 hour','imported')
+                    ON CONFLICT(document_id) DO UPDATE SET provider=excluded.provider,
+                    next_check=excluded.next_check,outcome=excluded.outcome""",
+                    (did, provider),
+                )
     except (Unavailable, OSError, psycopg.Error) as exc:
         reason = (
             "MiniLM embedding model unavailable"

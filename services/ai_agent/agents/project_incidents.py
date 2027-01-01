@@ -148,10 +148,23 @@ def read(ctx, q, subject, config):
         raise Conflict
     rows = traces(ctx, data.requests)
     result = timeline(data, build["deployment"], rows, *q.window())
+    if "lessons.read" in ctx.actions:
+        from .project_lessons import collect
+
+        def advice():
+            services = {e.get("service") for e in result["items"]}
+            return [
+                item
+                for item in collect(ctx, "approved", document=q.incident.document_id)
+                if item["applicability"] in services
+            ]
+
+        result["lessons"] = advice()
     if (
         builds.read(ctx, request, subject, config) != build
         or q.incident.resolve(ctx, "incident", Incident) != (data, pin)
         or traces(ctx, data.requests) != rows
+        or ("lessons" in result and result["lessons"] != advice())
     ):
         raise policy.Denied
     return {

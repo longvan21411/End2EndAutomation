@@ -797,3 +797,58 @@ dialog.agent-picker.agent-preview {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+.project-workspace nav {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 12px;
+}
+.project-workspace nav > div {
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+    padding: 12px;
+    overflow-wrap: anywhere;
+}
+.project-workspace nav a {
+    color: inherit;
+    font-weight: 600;
+    text-underline-offset: 3px;
+}
+.project-policy :focus-visible,
+.project-policy > section:focus {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+    scroll-margin-top: 6rem;
+}
+
+.project-trace-table {
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+}
+.project-trace-table button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.research-fields {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+    margin-block: 16px;
+}
+.research-fields :is(input:not([type="checkbox"]), textarea) {
+    display: block;
+    width: 100%;
+}
+.research-fields button {
+    justify-self: start;
+}
+.research-options {
+    display: grid;
+    gap: 8px;
+    overflow: auto;
+    max-height: 18rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

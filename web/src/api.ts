@@ -1,3 +1,4 @@
+export const documentFormats = ".pdf,.md,.txt,.docx,.xlsx,.json";
 export type Session = {
     agent_id?: string;
     configuration_version?: string | null;
@@ -10,6 +11,11 @@ export type Citation = {
     reference?: number;
     line_start?: number;
     line_end?: number;
+    paragraph?: number;
+    page_segment?: number;
+    sheet?: string;
+    range?: string;
+    pointer?: string;
 };
 export type Message = {
     usage?: {
@@ -35,6 +41,7 @@ export type ChatResult =
       >)
     | { status: "awaiting_approval" | "rejected" };
 export type DocumentRow = {
+    sync?: { auto_update: boolean; next_check: string; outcome: string };
     projects?: string[];
     project_ids?: string[];
     document_id: string;
@@ -89,7 +96,17 @@ export type AgentEvent = {
 };
 type Page<T> = { items: T[]; next_cursor: string | null };
 
-export function service(tab: string, expired: () => void) {
+export function service(
+    tab: string,
+    expired: () => void,
+    scope?: { signal: AbortSignal; deny: () => void },
+) {
+    function scoped(signal: AbortSignal, deny: () => void): Api {
+        return service(tab, expired, {
+            signal: scope ? AbortSignal.any([scope.signal, signal]) : signal,
+            deny,
+        });
+    }
     async function request<T>(
         path: string,
         method = "GET",
@@ -105,20 +122,22 @@ export function service(tab: string, expired: () => void) {
         if (key) headers.set("Idempotency-Key", key);
         const file = data instanceof FormData;
         if (data && !file) headers.set("Content-Type", "application/json");
+        const timeout = AbortSignal.timeout(
+            path.startsWith("/system-logs/") ||
+                path === "/monitor" ||
+                path === "/mcp/servers"
+                ? 15000
+                : 180000,
+        );
         const response = await fetch("/api/ai-agent" + path, {
             method,
             headers,
             body: file ? data : JSON.stringify(data),
             redirect: "error",
             cache: "no-store",
-            signal: AbortSignal.timeout(
-                path.startsWith("/system-logs/") ||
-                    path === "/monitor" ||
-                    path === "/mcp/servers"
-                    ? 15000
-                    : 180000,
-            ),
+            signal: scope ? AbortSignal.any([scope.signal, timeout]) : timeout,
         });
+        scope?.signal.throwIfAborted();
         const requestId = response.headers.get("X-Request-ID");
         if (requestId) onRequestId?.(requestId);
         if (response.status === 204) return undefined as T;
@@ -131,7 +150,13 @@ export function service(tab: string, expired: () => void) {
         )
             return (await response.blob()) as T;
         const body = await response.json().catch(() => null);
+        scope?.signal.throwIfAborted();
         if (!response.ok || !body) {
+            if (
+                response.status === 403 ||
+                (response.status === 409 && path.includes("/expert/overview"))
+            )
+                scope?.deny();
             if (response.status === 401) {
                 if (!token) expired();
                 throw Error("Access denied. Check your individual token.");
@@ -167,7 +192,7 @@ export function service(tab: string, expired: () => void) {
         } while (cursor);
         return rows;
     }
-    return { request, list };
+    return { request, list, scoped };
 }
 export type Api = ReturnType<typeof service>;
 
@@ -177,15 +202,18 @@ export async function inspectWorkflow(api: Api, id: string) {
     const events = await api.list<AgentEvent>(path + "/history");
     return { workflow, events };
 }
+export function documentLocation(c: Omit<Citation, "source">) {
+    if (c.page) return "Page " + c.page;
+    if (c.line_start) return "Lines " + c.line_start + "–" + c.line_end;
+    if (c.paragraph)
+        return "Paragraph " + c.paragraph + " · Segment " + c.page_segment;
+    if (c.sheet) return c.sheet + "!" + c.range;
+    if (c.pointer !== undefined) return "JSON " + (c.pointer || "root");
+    return "";
+}
 export function locationOf(c: Citation) {
-    return (
-        c.source +
-        (c.page
-            ? " · Page " + c.page
-            : c.line_start
-              ? " · Lines " + c.line_start + "–" + c.line_end
-              : "")
-    );
+    const location = documentLocation(c);
+    return location ? c.source + " · " + location : c.source;
 }
 export function errorText(error: unknown) {
     return error instanceof Error && error.name === "Error"

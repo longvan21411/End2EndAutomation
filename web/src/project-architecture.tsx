@@ -99,7 +99,11 @@ export function ProjectArchitecture({ api, base, version }: Workspace) {
         <a href={"#component-source-" + n}>Source chunk {n}</a>
     );
     return (
-        <section aria-label="Project architecture">
+        <section
+            id="project-architecture"
+            tabIndex={-1}
+            aria-label="Project architecture"
+        >
             <h3>Project architecture</h3>
             <button disabled={busy} onClick={() => load()}>
                 Load components

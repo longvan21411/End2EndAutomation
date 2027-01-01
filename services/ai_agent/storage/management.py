@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..agents import registry
 from . import agent_versions, chat, documents, git_sources
+from .research import CollectionPin
 
 
 class Change(BaseModel):
@@ -44,7 +45,7 @@ def available(entries, subject):
 
 def chat_catalog(db, owner, repo, agents):
     result = registry.catalog(agents)
-    ids = {doc for agent in agents.values() for doc in agent.documents}
+    ids = {doc for agent in agents.values() for doc in agent.retrieval_documents}
     accessible = {}
     if ids:
         rows = db.execute(
@@ -58,7 +59,7 @@ def chat_catalog(db, owner, repo, agents):
         agent = agents[item["id"]]
         if agent.id != "general":
             item["available_sources"] = sorted(
-                {accessible.get(doc) for doc in agent.documents} & agent.sources
+                {accessible.get(doc) for doc in agent.retrieval_documents} & agent.sources
             )
     return result
 
@@ -68,6 +69,7 @@ class Playground(BaseModel):
     agent_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")
     prompt: str = Field(min_length=1, max_length=8000, pattern=r"^[^\x00]+$")
     draft: Change | None = None
+    collection: CollectionPin | None = None
     creating: bool = Field(default=False, strict=True)
 
 
@@ -264,9 +266,11 @@ def effective_skills(agent, repo, allowed):
     return effective
 
 
-def describe(db, owner, entries, subject, admin, repo, allowed):
+def describe(db, owner, entries, subject, admin, repo, allowed, pins=None):
     selectable = available(entries, subject)
     visible = {key: entry[0] for key, entry in entries.items() if admin or key in selectable}
+    if pins:
+        visible = {k: a.bind_collection(pins.get(k, {})) for k, a in visible.items()}
     catalog = chat_catalog(db, owner, repo, visible)
     stats = activity(db, owner)
     sessions = {

@@ -1,10 +1,13 @@
+import { ProjectReport } from "./project-report";
 import { ProjectInterfaces } from "./project-interfaces";
 import { ProjectRequirements } from "./project-requirements";
 import { ProjectGit } from "./project-git";
 import { ProjectArchitecture } from "./project-architecture";
 import { ProjectTerms } from "./project-terms";
 import { ProjectKnowledge } from "./project-knowledge";
-import { useState } from "react";
+import { ProjectLessons } from "./project-lessons";
+import { ProjectWorkspace } from "./project-workspace";
+import { Fragment, useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
 
 type Revision = { revision: number; actions: string[] };
@@ -18,11 +21,15 @@ type Policy = Revision & {
 };
 
 export function ProjectPolicy({
-    api,
+    api: client,
+    trace,
+    tokens,
     project,
     version,
 }: {
     api: Api;
+    trace: (id: string) => void;
+    tokens: (id: string) => void;
     project: string;
     version: string;
 }) {
@@ -31,6 +38,32 @@ export function ProjectPolicy({
     const [decision, bind] = useState("");
     const [notice, say] = useState("");
     const [busy, wait] = useState(false);
+    const policyButton = useRef<HTMLButtonElement>(null);
+    const restoreFocus = useRef(false);
+    useEffect(() => {
+        if (restoreFocus.current && !busy && !policy) {
+            restoreFocus.current = false;
+            policyButton.current?.focus();
+        }
+    }, [busy, policy]);
+    const [generation, bump] = useState(0);
+    const [controller, reset] = useState(() => new AbortController());
+    useEffect(() => () => controller.abort(), [controller]);
+    function refreshPanels() {
+        controller.abort();
+        reset(new AbortController());
+        bump((n) => n + 1);
+    }
+    function clear() {
+        restoreFocus.current = true;
+        controller.abort();
+        set(undefined);
+        choose([]);
+        bind("");
+        reset(new AbortController());
+        say("Project access changed. Reload project policy.");
+    }
+    const api = client.scoped(controller.signal, clear);
     const base = "/agents/" + project + "/expert";
     async function run(intent = "") {
         wait(true);
@@ -66,10 +99,14 @@ export function ProjectPolicy({
             const { result } = await api.request<{ result: Policy }>(
                 base + "/policy?configuration_version=" + version,
             );
+            if (controller.signal.aborted) return;
+            if (policy) refreshPanels();
             set(result);
             choose(result.actions);
             bind("");
         } catch (e) {
+            if (controller.signal.aborted) return;
+            clear();
             say(e instanceof Error ? e.message : "Policy unavailable");
         } finally {
             wait(false);
@@ -77,11 +114,51 @@ export function ProjectPolicy({
     }
     return (
         <section className="project-policy" aria-label="Project governance">
-            <button className="outline" disabled={busy} onClick={() => run()}>
+            <button
+                ref={policyButton}
+                className="outline"
+                disabled={busy}
+                onClick={() => run()}
+            >
                 {policy ? "Refresh project policy" : "Project policy"}
             </button>
+            {policy?.actions.includes("dashboard.read") && (
+                <ProjectWorkspace
+                    key={policy.revision}
+                    generation={generation}
+                    api={api}
+                    base={base}
+                    version={version}
+                    revision={policy.revision}
+                    onRefresh={refreshPanels}
+                    onDeny={clear}
+                />
+            )}
             {policy && (
-                <>
+                <Fragment key={generation}>
+                    {policy.actions.includes("reports.read") && (
+                        <ProjectReport
+                            {...{
+                                api,
+                                base,
+                                version,
+                                trace,
+                                tokens,
+                                actions: policy.actions,
+                                reviewer: policy.approver,
+                            }}
+                        />
+                    )}
+                    {policy.actions.some((a) => a.startsWith("lessons.")) && (
+                        <ProjectLessons
+                            key={base + version + policy.revision}
+                            api={api}
+                            base={base}
+                            version={version}
+                            actions={policy.actions}
+                            approver={policy.approver}
+                        />
+                    )}
                     {policy.actions.includes("sources.search") && (
                         <ProjectKnowledge
                             key={policy.revision}
@@ -222,7 +299,7 @@ export function ProjectPolicy({
                             )}
                         </fieldset>
                     )}
-                </>
+                </Fragment>
             )}
             {notice && <p role="status">{notice}</p>}
         </section>

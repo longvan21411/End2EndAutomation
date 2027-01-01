@@ -61,7 +61,22 @@ def plan(payload):
     return {"tasks": tasks, "probes": probes, "lookup": lookup}
 
 
+def collection_request(payload, agent):
+    return (
+        agent.id != "general"
+        and bool(agent.sources)
+        and payload.use_documents is not False
+        and payload.source not in decision.PERSONAL
+        and not payload.message.startswith("/git ")
+        and bool(
+            re.search(r"^/research(?:\s|$)|\b(?:my|assigned) collections?\b", payload.message, re.I)
+        )
+    )
+
+
 def route(payload, history, agent):
+    if collection_request(payload, agent):
+        return {"plan": "retrieval"}
     if payload.message.startswith("/git ") and "git" in agent.skills:
         return {"plan": "specialist", "specialist": "git"}
     assignment = plan(payload)

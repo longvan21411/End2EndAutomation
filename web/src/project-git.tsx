@@ -118,7 +118,11 @@ export function ProjectGit({ api, base, version, actions }: Workspace) {
         }
     }
     return (
-        <section aria-label="Repository evidence">
+        <section
+            id="project-repository"
+            tabIndex={-1}
+            aria-label="Repository evidence"
+        >
             <h3>Repository evidence</h3>
             <button disabled={busy} onClick={load}>
                 Load assigned repositories

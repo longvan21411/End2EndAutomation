@@ -1,3 +1,4 @@
+import { ProjectPlan } from "./project-plan";
 import { ProjectTrace } from "./project-trace";
 import { ProjectTests } from "./project-tests";
 import { useState } from "react";
@@ -124,7 +125,11 @@ export function ProjectRequirements({
         });
     }
     return (
-        <section aria-label="Requirement evidence">
+        <section
+            id="project-requirements"
+            tabIndex={-1}
+            aria-label="Requirement evidence"
+        >
             <h3>Requirement evidence</h3>
             <fieldset disabled={busy}>
                 <button onClick={() => load(0)}>Load active profile</button>
@@ -238,6 +243,22 @@ export function ProjectRequirements({
                     </>
                 )}
             </fieldset>
+            {actions.includes("plan.preview") &&
+                actions.includes("tests.read") &&
+                options &&
+                selected?.kind === "baselines" && (
+                    <ProjectPlan
+                        key={selected.record_id}
+                        {...{
+                            api,
+                            base,
+                            version,
+                            actions,
+                            baseline: selected.record_id,
+                            profile_revision: options.profile_revision,
+                        }}
+                    />
+                )}
             {actions.includes("tests.read") &&
                 options &&
                 selected?.kind === "baselines" && (

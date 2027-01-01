@@ -47,7 +47,7 @@ class Evidence(project_policy.Query):
         return self
 
 
-def resolve(ctx, subject, q):
+def authorized(ctx, subject, q):
     skill = SKILLS[q.operation]
     if not ctx.agent.can("git", skill):
         raise project_policy.Denied
@@ -66,6 +66,11 @@ def resolve(ctx, subject, q):
         or (q.operation in {"compare", "history"} and "history" not in p.options)
     ):
         raise project_policy.Denied
+    return p, adapter
+
+
+def resolve(ctx, subject, q):
+    p, adapter = authorized(ctx, subject, q)
     head = adapter.resolve(q.ref)
     base = adapter.resolve(q.base) if q.base else None
     if (q.commit and q.commit != head) or (q.base_commit and q.base_commit != base):

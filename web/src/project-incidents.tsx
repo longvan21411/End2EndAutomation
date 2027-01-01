@@ -1,9 +1,16 @@
 import { useState } from "react";
+import { Correction, type Lesson } from "./project-lessons";
 import { Search } from "lucide-react";
 import type { Workspace } from "./project-knowledge";
 import type { Snapshot } from "./project-code";
-type Source = { source: string; document_id: string; revision: number };
+type Source = {
+    source: string;
+    document_id: string;
+    revision: number;
+    scope: string;
+};
 type Report = {
+    lessons?: Lesson[];
     items: {
         time: string;
         id: string;
@@ -29,13 +36,15 @@ export function ProjectIncidents({
     version,
     snapshot,
     docs,
+    actions,
     pipelines,
-}: Omit<Workspace, "actions"> & {
+}: Workspace & {
     snapshot: Snapshot;
     docs: Source[];
     pipelines: Source[];
 }) {
     const [data, show] = useState<Report>();
+    const [source, choose] = useState<Source>();
     const [busy, wait] = useState(false);
     const [note, tell] = useState("");
     async function analyze(f: FormData) {
@@ -56,6 +65,7 @@ export function ProjectIncidents({
                     until: f.get("until"),
                 },
             );
+            choose(docs[Number(f.get("doc"))]);
             show(res.result);
             tell(res.gaps.join(" "));
         } catch {
@@ -160,6 +170,35 @@ export function ProjectIncidents({
                             <li key={c}>{c}</li>
                         ))}
                     </ul>
+                    {Boolean(data.lessons?.length) && (
+                        <>
+                            <h5>Reviewed advice</h5>
+                            {data.lessons?.map((i) => (
+                                <p key={i.id}>
+                                    {i.applicability} · {i.summary} · expires{" "}
+                                    {i.expires_at}
+                                </p>
+                            ))}
+                        </>
+                    )}
+                    {source?.scope === "repository" &&
+                        actions.includes("lessons.propose") && (
+                            <Correction
+                                api={api}
+                                base={base}
+                                version={version}
+                                pin={pin(source)}
+                                services={Array.from(
+                                    new Set(
+                                        data.items.flatMap((e) =>
+                                            e.service && e.kind !== "gap"
+                                                ? [e.service]
+                                                : [],
+                                        ),
+                                    ),
+                                )}
+                            />
+                        )}
                 </>
             )}
         </section>

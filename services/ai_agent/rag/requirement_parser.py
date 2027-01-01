@@ -4,6 +4,7 @@ import io
 import json
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
@@ -322,12 +323,60 @@ def workbook(parts, out):
                 out.add(value, locator)
 
 
+class PageText(HTMLParser):
+    ignored = {"head", "script", "style", "template", "noscript", "iframe", "svg"}
+
+    def __init__(self):
+        super().__init__()
+        self.hidden = []
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.ignored:
+            self.hidden.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.hidden and self.hidden[-1] == tag:
+            self.hidden.pop()
+
+    def handle_data(self, data):
+        if not self.hidden and data.strip():
+            self.parts.append(" ".join(data.split()))
+
+
+class PageLinks(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.limited = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        href = dict(attrs).get("href")
+        if href and len(href) <= 1024:
+            if len(self.links) < 256:
+                self.links.append(href)
+            else:
+                self.limited = True
+
+
 def parse(kind, data):
     out = Manifest()
+    if kind == "links":
+        parser = PageLinks()
+        parser.feed(data.decode("utf-8-sig"))
+        parser.close()
+        return {"links": parser.links, "limited": parser.limited}
     if kind in ("txt", "md"):
         lines(data, out, kind == "md")
     elif kind == "json":
         structured(data, out)
+    elif kind == "html":
+        parser = PageText()
+        parser.feed(data.decode("utf-8-sig"))
+        parser.close()
+        out.add("\n".join(parser.parts), {})
     elif kind == "pdf":
         pdf(data, out)
     elif kind in ("docx", "xlsx"):

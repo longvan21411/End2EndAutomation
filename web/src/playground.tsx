@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FlaskConical, Play } from "lucide-react";
 import { GitResult } from "./git-result";
 import { Trace } from "./agent-monitor";
@@ -10,7 +10,19 @@ import {
     type Workflow,
 } from "./api";
 
+type Collection = {
+    collection_id: string;
+    revision: number;
+    name: string;
+    archived: boolean;
+};
 type Result = Workflow & {
+    collection?: Omit<Collection, "archived"> & {
+        eligible: number;
+        matched: number;
+        review_excluded: number;
+        scope_excluded: number;
+    };
     git_references?: unknown[];
     git_answer?: string;
     evidence: Match[];
@@ -24,6 +36,7 @@ export function Playground({
     api,
     id,
     draft,
+    research,
     creating = false,
     issue,
     blocked,
@@ -33,6 +46,7 @@ export function Playground({
     api: Api;
     id: string;
     draft?: object;
+    research?: boolean;
     creating?: boolean;
     issue?: string;
     blocked?: boolean;
@@ -40,6 +54,37 @@ export function Playground({
     onBusy?: (running: boolean) => void;
 }) {
     const [prompt, setPrompt] = useState("");
+    const [open, setOpen] = useState(false);
+    const [options, setOptions] = useState<Collection[]>([]);
+    const [selected, select] = useState("");
+    const [loadError, setLoadError] = useState("");
+    useEffect(() => {
+        if (!research) {
+            select("");
+            return;
+        }
+        if (!open) return;
+        const controller = new AbortController();
+        const scoped = api.scoped(controller.signal, () => setOptions([]));
+        setLoadError("");
+        scoped
+            .list<Collection>("/research/collections")
+            .then((rows) => {
+                if (!controller.signal.aborted)
+                    setOptions(rows.filter((row) => !row.archived));
+            })
+            .catch((e) => {
+                if (!controller.signal.aborted) setLoadError(errorText(e));
+            });
+        return () => controller.abort();
+    }, [api, open, research]);
+    const chosen =
+        research &&
+        options.find((c) => c.collection_id + ":" + c.revision === selected);
+    const collection = chosen
+        ? { collection_id: chosen.collection_id, revision: chosen.revision }
+        : undefined;
+    const stale = research && !!selected && !collection;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [last, setLast] = useState<{ run: Result; configuration: string }>();
@@ -48,6 +93,7 @@ export function Playground({
         draft,
         creating,
         gitTarget,
+        collection,
     });
     const message = gitTarget
         ? prompt.trim() +
@@ -75,6 +121,7 @@ export function Playground({
                     draft,
                     creating,
                     prompt: message,
+                    collection,
                 },
                 crypto.randomUUID(),
             );
@@ -96,7 +143,12 @@ export function Playground({
     }
     const run = last?.run;
     return (
-        <details className="playground">
+        <details
+            className="playground"
+            onToggle={(e) => {
+                if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
+            }}
+        >
             <summary>
                 <FlaskConical size={17} /> Playground ·{" "}
                 {draft ? "Test draft" : "Test saved configuration"}
@@ -107,6 +159,32 @@ export function Playground({
                 toward usage. Testing leaves Chat and published settings
                 unchanged.
             </p>
+            {research && (
+                <label>
+                    Test collection
+                    <select
+                        value={selected}
+                        disabled={busy}
+                        onChange={(e) => select(e.target.value)}
+                    >
+                        <option value="">Draft documents</option>
+                        {stale && (
+                            <option value={selected} disabled>
+                                Collection changed
+                            </option>
+                        )}
+                        {options.map((c) => (
+                            <option
+                                key={c.collection_id}
+                                value={c.collection_id + ":" + c.revision}
+                            >
+                                {c.name} · revision {c.revision} only
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            )}
+            {research && loadError && <p role="alert">{loadError}</p>}
             <label>
                 Test prompt
                 <textarea
@@ -122,7 +200,7 @@ export function Playground({
             <button
                 type="button"
                 className="primary"
-                disabled={busy || blocked || !!issue || !prompt.trim()}
+                disabled={busy || blocked || stale || !!issue || !prompt.trim()}
                 onClick={test}
             >
                 <Play size={15} />
@@ -135,6 +213,24 @@ export function Playground({
                     aria-label="Playground result"
                 >
                     <h3>Test result · {run.status}</h3>
+                    {run.collection && (
+                        <div aria-label="Collection diagnostics" role="group">
+                            <strong>
+                                {run.collection.name} · revision{" "}
+                                {run.collection.revision}
+                            </strong>
+                            <p>
+                                {run.collection.matched} of{" "}
+                                {run.collection.eligible} eligible documents
+                                matched
+                            </p>
+                            <small>
+                                Excluded by review{" "}
+                                {run.collection.review_excluded} · Outside draft
+                                scope {run.collection.scope_excluded}
+                            </small>
+                        </div>
+                    )}
                     {last.configuration !== configuration && (
                         <p className="evidence-note">
                             Configuration changed since this run. Test again to
