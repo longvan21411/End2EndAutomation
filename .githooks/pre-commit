@@ -73,7 +73,7 @@ else
     fi
 
     # Fallback Check 2: Known tokens, API keys, private keys
-    if git diff --cached | grep -E 'ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA|EC|DSA|OPENSSH|PRIVATE) KEY-----' >/dev/null; then
+    if git diff --cached | grep -E 'ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{24}|-----BEGIN (RSA|EC|DSA|OPENSSH|PRIVATE) KEY-----' >/dev/null; then
         echo ""
         echo "================================================================================"
         echo "❌ [Local Blocking]: Commit ABORTED! Hardcoded credential/private key detected."

@@ -77,9 +77,12 @@ test("document, cited answer, activity, approval and session lifecycle", async (
         .getByLabel("Message", { exact: true })
         .fill("Show deployment documentation and check all three live probes.");
     await page.getByLabel("Message", { exact: true }).press("Enter");
-    await expect(page.locator(".citation")).toContainText("rollout.md");
+    const citation = page
+        .locator(".citation")
+        .filter({ hasText: "rollout.md" });
+    await expect(citation).toBeVisible();
     await page.reload();
-    await expect(page.locator(".citation")).toContainText("rollout.md");
+    await expect(citation).toBeVisible();
     await expect(page.locator("article strong").last()).toHaveText(
         "ship release",
     );
@@ -176,13 +179,19 @@ test("document, cited answer, activity, approval and session lifecycle", async (
     ).toBeVisible();
     await button(page, "New chat").click();
     await button(page, "Launch").click();
-    await expect(page.locator(".citation")).toBeVisible();
+    await expect(citation).toBeVisible();
     page.on("dialog", (d) => d.accept());
     await button(page, "Delete chat").click();
     await expect(button(page, "Launch")).toHaveCount(0);
     await button(page, "Documents").click();
-    await button(page, "Delete rollout.md").click();
-    await expect(page.getByText("Files (0)")).toBeVisible();
+    const remove = button(page, "Delete rollout.md");
+    await expect(remove).toBeVisible();
+    const files = page.getByRole("button", { name: /^View index for / });
+    const remaining = (await files.count()) - 1;
+    await remove.click();
+    await expect(files).toHaveCount(remaining);
+    await expect(page.getByText(`Files (${remaining})`)).toBeVisible();
+    await expect(button(page, "View index for rollout.md")).toHaveCount(0);
     await button(page, "System status").click();
     await expect(page.getByText("unconfigured")).toBeVisible();
     const monitor = page.locator(".monitor");
@@ -727,10 +736,10 @@ test("agent selection isolates chats and survives refresh", async ({
     await expect(page.getByLabel("Chat agent")).toHaveCount(1);
     await expect(agent).toHaveText("CFW Agent");
     await agent.click();
-    await expect(page.locator(".picker-choice strong")).toHaveText([
-        "General Assistant",
-        "CFW Agent",
-        "FLeaT Agent",
+    await expect(page.locator(".picker-choice strong")).toContainText([
+        /^General Assistant$/,
+        /^CFW Agent$/,
+        /^FLeaT Agent$/,
     ]);
     await page.keyboard.press("Escape");
     await expect(

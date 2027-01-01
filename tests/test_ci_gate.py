@@ -89,7 +89,7 @@ class CIGateTestCase(unittest.TestCase):
 
         # 5. Compliance Check (Trivy / OSV)
         self.assertIn("aquasecurity/trivy-action", workflow)
-        self.assertIn("google/osv-scanner-action", workflow)
+        self.assertIn("uses: google/osv-scanner-action/osv-scanner-action@", workflow)
 
         # 6. Fail and Block
         self.assertIn("FAIL AND BLOCK", workflow)

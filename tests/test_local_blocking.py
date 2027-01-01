@@ -117,6 +117,19 @@ class LocalBlockingTestCase(unittest.TestCase):
         self.assertIn("Local Blocking", output)
         self.assertIn("sanitize", output.lower())
 
+        with tempfile.TemporaryDirectory() as home:
+            fallback = subprocess.run(
+                ["git", "commit", "-m", "Retry without Gitleaks"],
+                cwd=self.test_dir,
+                env=dict(os.environ, PATH="/usr/bin:/bin", HOME=home),
+                capture_output=True,
+                text=True,
+            )
+        self.assertNotEqual(fallback.returncode, 0)
+        self.assertIn(
+            "Hardcoded credential/private key detected", fallback.stdout + fallback.stderr
+        )
+
     def test_sanitizing_code_allows_commit(self):
         """Ensure sanitizing the code (using environment variables) allows commit to proceed."""
         file_path = os.path.join(self.test_dir, "service.py")
