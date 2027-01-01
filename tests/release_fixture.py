@@ -30,6 +30,11 @@ def check(client, mode, state):
         return
 
     session, did, wid = json.loads(state.read_text())
+    if mode == "reader":
+        hit = post("search", {"query": "Deployment steps"})["matches"][0]
+        assert hit["citation"]["document_id"] == did
+        assert client.get("sessions/" + session).raise_for_status().json()["session_id"] == session
+        return
     path = f"workflows/{wid}"
     action = client.get(path).raise_for_status().json()["pending_action"]
     for _ in range(2):

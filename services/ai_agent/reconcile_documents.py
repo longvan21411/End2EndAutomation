@@ -12,7 +12,7 @@ from .storage.database import connect
 def reconcile(database, options):
     with connect(database) as db:
         pending = db.execute("""SELECT document_id,owner_id FROM ai_documents d
-            WHERE status IN ('indexing','deleting') OR EXISTS (
+            WHERE status IN ('indexing','deleting') OR kb_source_id IS NOT NULL OR EXISTS (
                 SELECT FROM ai_revision_cleanup c WHERE c.document_id=d.document_id)""").fetchall()
         sources = db.execute("SELECT DISTINCT owner_id,project FROM ai_req_file_cleanup").fetchall()
     failures = 0
@@ -34,11 +34,25 @@ def reconcile(database, options):
                 row = documents.owned_document(db, owner, did)
                 if row["status"] == "deleting":
                     done = documents.remove(db, options, owner, did)
+                elif row["kb_source_id"] and not row["revision"]:
+                    # Never rebuild unconfirmed bytes outside the managed approval path.
+                    done = documents.remove(db, options, owner, did)
                 elif not row["revision"]:
                     # An initial upload may have been interrupted before the file was durable.
                     documents.reindex(db, options, owner, did)
                     done = True
                 else:
+                    if (
+                        row["kb_source_id"]
+                        and row["status"] == "ready"
+                        and not documents.intact(db, options, row)
+                    ):
+                        db.execute(
+                            """UPDATE ai_documents SET status='failed',error='Refresh required'
+                                    WHERE document_id=%s""",
+                            (did,),
+                        )
+                        failures += 1
                     if row["status"] == "indexing":
                         db.execute(
                             """UPDATE ai_documents SET status='failed',
@@ -49,7 +63,7 @@ def reconcile(database, options):
                 failures += int(not done)
         except documents.MissingDocument:
             continue
-        except (Unavailable, Conflict, InvalidDocument, psycopg.Error):
+        except (Unavailable, Conflict, InvalidDocument, psycopg.Error, OSError):
             failures += 1
     return failures
 

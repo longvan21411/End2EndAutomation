@@ -43,6 +43,23 @@ def sessions(db, owner, cursor, limit, *, agent_id=None):
     ).fetchall()
 
 
+def check_history(db, owner, sid):
+    if db.execute(
+        """SELECT 1 FROM ai_messages m CROSS JOIN LATERAL jsonb_array_elements(m.citations) c
+           LEFT JOIN ai_documents d ON d.document_id::text=c->>'document_id'
+           WHERE m.owner_id=%s AND m.session_id=%s
+           AND (d.kb_source_id IS NOT NULL OR c->>'managed_url'='true')
+           AND (ai_kb_visible(d.document_id) IS NOT TRUE OR d.revision::text<>c->>'revision'
+                OR d.owner_id IS DISTINCT FROM m.owner_id OR d.kb_source_id IS NULL
+                OR d.source IS DISTINCT FROM c->>'source'
+                OR NOT EXISTS (SELECT FROM ai_chunks ch WHERE ch.document_id=d.document_id
+                    AND ch.revision=d.revision AND ch.ordinal::text=c->>'chunk_id'
+                    AND c @> ch.locator)) LIMIT 1""",
+        (owner, sid),
+    ).fetchone():
+        raise Conflict
+
+
 def session(db, owner, sid):
     row = db.execute(
         f"SELECT {SESSION} FROM ai_sessions WHERE owner_id=%s AND session_id=%s", (owner, sid)
@@ -84,6 +101,7 @@ def delete(db, owner, sid):
 
 
 def history(db, owner, sid):
+    check_history(db, owner, sid)
     pairs = db.execute(
         """
         SELECT u.content AS question, a.content AS answer FROM ai_messages u

@@ -45,9 +45,11 @@ class Policy(unittest.TestCase):
                     (2, 1, 6, "", ("127.0.0.1", 443)),
                 ],
             ),
+            patch.object(url_fetch.socket, "socket") as connect,
             self.assertRaises(ValueError),
         ):
             url_fetch.PublicHTTPS("docs.example.org").connect()
+        connect.assert_not_called()
 
     def test_response_limits(self):
         with patch.object(url_fetch, "PublicHTTPS") as connection:
@@ -58,6 +60,8 @@ class Policy(unittest.TestCase):
             response.status = 302
             with self.assertRaises(ValueError):
                 url_fetch.fetch(URL, "html")
+            connection.assert_called_once()
+            connection.return_value.request.assert_called_once()
             response.status = 200
             with self.assertRaises(ValueError):
                 url_fetch.fetch(URL, "pdf")

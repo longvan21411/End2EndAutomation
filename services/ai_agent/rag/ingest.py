@@ -144,7 +144,10 @@ def split(source, data, options):
                     "line_start": line + block[: len(block) - len(block.lstrip())].count("\n"),
                     "line_end": line + block.rstrip().count("\n"),
                 }
-                chunks.append((block.strip(), locator))
+                if locator.get("preformatted"):
+                    chunks.append((block, locator))
+                else:
+                    chunks.append((block.strip(), locator))
                 if len(chunks) > MAX_CHUNKS:
                     raise InvalidDocument
             if end == len(text):

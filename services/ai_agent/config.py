@@ -50,6 +50,7 @@ def load_config() -> dict:
         "AI_SCHEDULED_SUBJECTS": values.get("AI_SCHEDULED_SUBJECTS", ""),
         "AI_AGENT_ADMINS": values.get("AI_AGENT_ADMINS", ""),
         "AI_RESEARCH_URL_ROOTS": values.get("AI_RESEARCH_URL_ROOTS", ""),
+        "AI_KB_SYNC_INTERVALS": values.get("AI_KB_SYNC_INTERVALS", "60"),
         **{
             key: values.get(key, "")
             for key in (

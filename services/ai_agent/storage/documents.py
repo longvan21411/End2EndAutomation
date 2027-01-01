@@ -8,7 +8,10 @@ from .chat import Conflict, lock
 from .meter import indexing
 
 FIELDS = "document_id,source,scope,revision,status,error,chunk_count,embedding_tokens,updated_at"
-ACCESS = "(owner_id=%s OR (scope='repository' AND %s)) AND status!='deleting'"
+ACCESS = (
+    "(owner_id=%s OR (scope='repository' AND %s)) AND status!='deleting' "
+    "AND ai_kb_visible(document_id)"
+)
 
 
 class MissingDocument(Exception):
@@ -17,6 +20,40 @@ class MissingDocument(Exception):
 
 def revision_key(row, revision):
     return f"{row['scope']}:{row['document_id']}:{revision}"
+
+
+def verify_files(options, row, rev, checksum, ids):
+    """Verify the exact persisted original and vector set before publishing."""
+    try:
+        if digest(original(options, row["document_id"], rev).read_bytes()) != checksum:
+            return False
+    except FileNotFoundError:
+        return False
+    client = Chroma(options, row["scope"])
+    found = client.post(
+        client.collection() + "/get", where={"revision_key": revision_key(row, rev)}, include=[]
+    )["ids"]
+    return set(found) == set(ids) and len(found) == len(ids)
+
+
+def intact(db, options, row):
+    rev = row["revision"]
+    key = revision_key(row, rev)
+    stored = db.execute(
+        """SELECT vector_id,ordinal,locator FROM ai_chunks
+                         WHERE document_id=%s AND revision=%s ORDER BY ordinal""",
+        (row["document_id"], rev),
+    ).fetchall()
+    if (
+        not stored
+        or len(stored) != row["chunk_count"]
+        or any(
+            chunk["vector_id"] != f"{key}:{i}" or chunk["ordinal"] != i or not chunk["locator"]
+            for i, chunk in enumerate(stored)
+        )
+    ):
+        return False
+    return verify_files(options, row, rev, row["content_hash"], [r["vector_id"] for r in stored])
 
 
 def listing(db, owner, repo, cursor, limit):
@@ -132,6 +169,7 @@ def index(
     publication=None,
     expected_revision=None,
     provider=None,
+    managed=None,
 ):
     # Serialize writes in this owner's namespace, including duplicate checks.
     lock(db, f"documents:{owner}")
@@ -146,18 +184,23 @@ def index(
                     AND source=%s""",
         (owner, source),
     ).fetchone()
+    source_id = managed.scope.source if managed else None
+    if row and row["kb_source_id"] != source_id:
+        raise Conflict
     if row and row["status"] == "deleting":
         if not cleanup(db, options, row):
             raise Unavailable
         row = None
     if not force:
         duplicate = db.execute(
-            f"""SELECT {FIELDS} FROM ai_documents
+            f"""SELECT {FIELDS},kb_source_id FROM ai_documents
             WHERE owner_id IS NOT DISTINCT FROM %s AND content_hash=%s
             AND (owner_id IS NOT NULL OR source=%s) AND revision>0 AND status!='deleting'""",
             (owner, checksum, source),
         ).fetchone()
         if duplicate:
+            if duplicate.pop("kb_source_id") != source_id:
+                raise Conflict
             if publication:
                 previous = provenance(db, duplicate["document_id"], duplicate["revision"])
                 if not previous or previous["retired_at"] or duplicate["source"] != source:
@@ -171,23 +214,29 @@ def index(
                 if publication.get("design") and (changed or not design.fresh(previous)):
                     duplicate = None
             if duplicate:
+                if managed:
+                    with db.transaction():
+                        managed.publish(db, duplicate)
                 return {**duplicate, "duplicate": True}, 200
     if expected_revision is not None and expected_revision != (row["revision"] if row else 0):
         raise Conflict
     chunks = split(source, data, options)
+    if managed:
+        chunks = [(text, {**locator, "managed_url": True}) for text, locator in chunks]
     with db.transaction():
         if row is None:
             row = db.execute(
-                """INSERT INTO ai_documents(owner_id,scope,source,content_hash,status)
-                VALUES (%s,%s,%s,%s,'indexing') RETURNING *""",
-                (owner, scope, source, checksum),
+                """INSERT INTO ai_documents(owner_id,scope,source,content_hash,status,kb_source_id)
+                VALUES (%s,%s,%s,%s,'indexing',%s) RETURNING *""",
+                (owner, scope, source, checksum, source_id),
             ).fetchone()
         did = row["document_id"]
         rev = row["last_revision"] + 1
         db.execute(
             """UPDATE ai_documents SET last_revision=%s,
                     content_hash=CASE WHEN revision=0 THEN %s ELSE content_hash END,
-                    status='indexing',
+                    status=CASE WHEN kb_source_id IS NOT NULL AND revision>0 AND status='ready'
+                        THEN status ELSE 'indexing' END,
                     updated_at=now(),error=NULL WHERE document_id=%s""",
             (rev, checksum, did),
         )
@@ -226,8 +275,14 @@ def index(
         options.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         with original(options, did, rev).open("xb") as f:
             f.write(data)
+        if managed:
+            managed.progress(db, "embedding")
         with indexing(did, rev):
             embedding_tokens = Chroma(options, scope).write(key, vectors)
+        if managed:
+            managed.progress(db, "verifying")
+        if managed and not verify_files(options, row, rev, checksum, [v[0] for v in vectors]):
+            raise Unavailable
         with db.transaction():
             db.execute("DELETE FROM ai_chunks WHERE document_id=%s", (did,))
             with db.cursor() as cur:
@@ -250,7 +305,21 @@ def index(
                 RETURNING {FIELDS}""",
                 (rev, checksum, len(chunks), embedding_tokens, did),
             ).fetchone()
-            if provider:
+            if managed:
+                stored = db.execute(
+                    """SELECT vector_id,ordinal,locator FROM ai_chunks
+                  WHERE document_id=%s AND revision=%s ORDER BY ordinal""",
+                    (did, rev),
+                ).fetchall()
+                if len(stored) != len(chunks) or any(
+                    r["ordinal"] != i
+                    or r["vector_id"] != vectors[i][0]
+                    or r["locator"] != chunks[i][1]
+                    for i, r in enumerate(stored)
+                ):
+                    raise Unavailable
+                managed.publish(db, result)
+            elif provider:
                 db.execute(
                     """INSERT INTO ai_research_sync(document_id,provider,next_check,outcome)
                     VALUES (%s,%s,now()+interval '1 hour','imported')
@@ -269,7 +338,8 @@ def index(
             else "PostgreSQL indexing failed"
         )
         db.execute(
-            "UPDATE ai_documents SET status='failed',error=%s WHERE document_id=%s",
+            """UPDATE ai_documents SET status='failed',error=%s WHERE document_id=%s
+               AND NOT (kb_source_id IS NOT NULL AND revision>0 AND status='ready')""",
             (reason, did),
         )
         if isinstance(exc, Unavailable):
@@ -282,6 +352,8 @@ def index(
 def reindex(db, options, owner, did):
     lock(db, f"documents:{owner}")
     row = owned_document(db, owner, did)
+    if row["kb_source_id"]:
+        raise Conflict
     if row["status"] == "deleting":
         raise MissingDocument
     revision = row["revision"] or row["last_revision"]

@@ -81,6 +81,8 @@ def relation(name, owner, repo, admin):
     if name not in FIELDS or (name in INTERNAL and not admin):
         raise PermissionError
     if admin:
+        if name in ("ai_documents", "ai_chunks"):
+            return "ai_kb_visible(t.document_id)", ()
         return "TRUE", ()
     if name == "ai_agent_versions":
         return (
@@ -91,11 +93,15 @@ def relation(name, owner, repo, admin):
     if name in ("ai_chunks", "ai_official_sources"):
         return (
             """EXISTS (SELECT FROM ai_documents d WHERE d.document_id=t.document_id
+            AND ai_kb_visible(t.document_id)
             AND (d.owner_id=%s OR (d.scope='repository' AND %s)))""",
             (owner, repo),
         )
     if name == "ai_documents":
-        return "(owner_id=%s OR (scope='repository' AND %s))", (owner, repo)
+        return "ai_kb_visible(document_id) AND (owner_id=%s OR (scope='repository' AND %s))", (
+            owner,
+            repo,
+        )
     if name == "ai_workflow_events" or name.startswith("checkpoint"):
         key = (
             "w.workflow_id=t.workflow_id"
@@ -222,7 +228,8 @@ def vector_source(scope, owner, admin):
         return (
             """SELECT vector_id,document_id,source,ordinal,excerpt,revision,locator
         FROM ai_chunks JOIN ai_documents USING(document_id,revision)
-        WHERE scope=%s AND (owner_id=%s OR scope='repository' OR %s) AND status!='deleting'""",
+        WHERE scope=%s AND (owner_id=%s OR scope='repository' OR %s) AND status!='deleting'
+        AND ai_kb_visible(document_id)""",
             (scope, owner, admin),
             "vector_id document_id source ordinal excerpt revision locator".split(),
         )
@@ -329,7 +336,8 @@ def vectors(db, q, options, owner, repo, admin):
 def integrity(db, q, options, owner, repo, admin):
     doc = db.execute(
         """SELECT document_id,scope,revision,chunk_count,status,content_hash FROM ai_documents
-        WHERE document_id=%s AND (owner_id=%s OR (scope='repository' AND %s) OR %s)""",
+        WHERE document_id=%s AND ai_kb_visible(document_id)
+        AND (owner_id=%s OR (scope='repository' AND %s) OR %s)""",
         (q.id, owner, repo, admin),
     ).fetchone()
     if not doc:

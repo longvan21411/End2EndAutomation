@@ -28,7 +28,8 @@ import {
     Wrench,
     Sparkles,
 } from "lucide-react";
-import { locationOf, type Message } from "./api";
+import { type Message } from "./api";
+import { SourceReference } from "./source-reference";
 
 export function Mark() {
     return (
@@ -168,7 +169,8 @@ function Reply({ message: m, api }: { message: Message; api: Api }) {
             <Answer text={m.content} key={m.content} />
             {m.citations?.map((c) => (
                 <span key={c.reference} className="citation">
-                    <FileText size={14} />[{c.reference}] {locationOf(c)}
+                    <FileText size={14} />[{c.reference}]{" "}
+                    <SourceReference citation={c} />
                 </span>
             ))}
             {m.tools_used?.map((t) =>

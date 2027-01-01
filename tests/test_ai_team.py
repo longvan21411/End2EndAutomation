@@ -22,6 +22,8 @@ class TeamTests(unittest.TestCase):
         profile = registry.CFW.model_dump(mode="json")
         for invalid in [
             {"id": "api"},
+            {"id": "kb_url"},
+            {"skills": {**registry.CFW.skills, "kb_url": ["import"]}},
             {"max_attempts": 4},
             {"model_timeout_seconds": 0},
             {"id": "general"},
@@ -38,8 +40,14 @@ class TeamTests(unittest.TestCase):
 
     def test_contracts(self):
         from services.ai_agent.agents.contracts import STEPS, AgentInput, AgentOutput
+        from services.ai_agent.agents.skills import MANAGEMENT_ONLY
 
-        self.assertEqual(set(registry.SYSTEM), {step[0] for step in STEPS.values()})
+        workflow = {step[0] for step in STEPS.values()}
+        self.assertTrue(MANAGEMENT_ONLY.isdisjoint(workflow))
+        self.assertEqual(set(registry.SYSTEM), workflow | MANAGEMENT_ONLY)
+        for role in MANAGEMENT_ONLY:
+            self.assertFalse(registry.SYSTEM[role].SKILLS)
+        self.assertFalse(any(role in MANAGEMENT_ONLY for role, _ in registry.SKILLS))
         identity = {"owner_id": "alice", "session_id": "session", "sequence": 1}
         with self.assertRaises(ValueError):
             AgentInput(step="api", attempt=1, state=identity)

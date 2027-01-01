@@ -758,6 +758,7 @@ function Editor({
     saved: (name: string) => Promise<void>;
     cancel: () => void;
 }) {
+    const grantable = directory.system.filter((a) => a.project_skills.length);
     const core: Skills = Object.fromEntries(
         directory.system
             .filter((a) => a.required_skills.length)
@@ -1054,7 +1055,7 @@ function Editor({
                             {issue}
                         </p>
                     )}
-                    {directory.system.map((a) => (
+                    {grantable.map((a) => (
                         <div className="skill-group" key={a.id}>
                             <label className="role-control">
                                 <input

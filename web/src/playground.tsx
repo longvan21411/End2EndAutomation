@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { FlaskConical, Play } from "lucide-react";
 import { GitResult } from "./git-result";
+import { SourceReference } from "./source-reference";
 import { Trace } from "./agent-monitor";
 import {
-    locationOf,
+    type Citation,
     type Match,
     errorText,
     type Api,
@@ -26,6 +27,8 @@ type Result = Workflow & {
     git_references?: unknown[];
     git_answer?: string;
     evidence: Match[];
+    answer?: string;
+    citations?: Citation[];
     elapsed_ms: number;
     configuration_version: string;
     failure?: string;
@@ -258,6 +261,21 @@ export function Playground({
                             </code>
                         ))}
                     </div>
+                    {run.collection && run.answer && (
+                        <section aria-label="Collection answer">
+                            <p>{run.answer}</p>
+                            {run.citations?.length ? (
+                                run.citations.map((c) => (
+                                    <div key={c.reference}>
+                                        [{c.reference}]{" "}
+                                        <SourceReference citation={c} />
+                                    </div>
+                                ))
+                            ) : (
+                                <small>No supporting citation.</small>
+                            )}
+                        </section>
+                    )}
                     {run.evidence.length > 0 && (
                         <details className="source-preview">
                             <summary>
@@ -266,7 +284,11 @@ export function Playground({
                             </summary>
                             {run.evidence.map((hit, i) => (
                                 <blockquote key={i}>
-                                    <strong>{locationOf(hit.citation)}</strong>
+                                    <strong>
+                                        <SourceReference
+                                            citation={hit.citation}
+                                        />
+                                    </strong>
                                     <p>{hit.excerpt}</p>
                                 </blockquote>
                             ))}

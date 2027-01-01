@@ -8,7 +8,7 @@ services:
   api:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    profiles: ["ai"]
+    profiles: ["ai", "kb-url"]
     build: .
     ports:
       - "127.0.0.1:${PORT:-5000}:5000"
@@ -45,6 +45,7 @@ services:
       AI_AGENT_APPROVERS: ${AI_AGENT_APPROVERS:-}
       AI_REPOSITORY_READERS: ${AI_REPOSITORY_READERS:-}
       AI_RESEARCH_URL_ROOTS: ${AI_RESEARCH_URL_ROOTS:-}
+      AI_KB_SYNC_INTERVALS: ${AI_KB_SYNC_INTERVALS-60}
       AI_CONFLUENCE_SITE: ${AI_CONFLUENCE_SITE:-}
       AI_CONFLUENCE_CLOUD_ID: ${AI_CONFLUENCE_CLOUD_ID:-}
       AI_CONFLUENCE_SPACES: ${AI_CONFLUENCE_SPACES:-}
@@ -66,6 +67,47 @@ services:
       - ai_originals:/app/.ai-originals
       - ai_models:/home/appuser/.cache/chroma
     command: ["sh", "-ec", "python -m services.ai_agent.migrate && exec gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 2 --timeout 180 app:app"]
+
+  kb-url-worker:
+    profiles: ["kb-url"]
+    build: .
+    command: ["python", "-m", "services.ai_agent.run_kb_url"]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    healthcheck:
+      test: ["CMD", "python", "services/ai_agent/kb_worker_health.py"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-ai_agent}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_agent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CHROMA_HOST: chromadb
+      AI_ORIGINALS_DIR: /app/.ai-originals
+      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:-}
+      AI_AGENT_USER_TOKENS: ${AI_AGENT_USER_TOKENS:-}
+      AI_RESEARCH_URL_ROOTS: ${AI_RESEARCH_URL_ROOTS:-}
+      AI_KB_SYNC_INTERVALS: ${AI_KB_SYNC_INTERVALS-60}
+      AI_CONFLUENCE_SITE: ${AI_CONFLUENCE_SITE:-}
+      AI_CONFLUENCE_CLOUD_ID: ${AI_CONFLUENCE_CLOUD_ID:-}
+      AI_CONFLUENCE_SPACES: ${AI_CONFLUENCE_SPACES:-}
+      AI_CONFLUENCE_TOKENS: ${AI_CONFLUENCE_TOKENS:-}
+      AI_SHAREPOINT_LIBRARY: ${AI_SHAREPOINT_LIBRARY:-}
+      AI_SHAREPOINT_TOKENS: ${AI_SHAREPOINT_TOKENS:-}
+      AI_CHUNK_SIZE: ${AI_CHUNK_SIZE:-360}
+      AI_CHUNK_OVERLAP: ${AI_CHUNK_OVERLAP:-60}
+      NO_PROXY: postgres,chromadb,127.0.0.1,localhost
+    volumes:
+      - ai_originals:/app/.ai-originals
+      - ai_models:/home/appuser/.cache/chroma
 
   chromadb:
     image: chromadb/chroma:1.5.9

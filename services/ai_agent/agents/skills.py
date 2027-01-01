@@ -16,12 +16,15 @@ from ..rag import requirements
 from ..runner import browser, journey, proposals_ui, suites
 from . import change_review, domains, ui_system, web_graph
 from .contracts import ReviewArguments, ReviewDraft
-from .system import api, planner, research, response, reviewer, tool
+from .system import api, kb_url, planner, research, response, reviewer, tool
+
+MANAGEMENT_ONLY = frozenset({"kb_url"})
 
 SYSTEM = MappingProxyType(
     {
         "planner": planner,
         "research": research,
+        "kb_url": kb_url,
         "api": api,
         "tool": tool,
         "reviewer": reviewer,

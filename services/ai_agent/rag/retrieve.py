@@ -140,7 +140,8 @@ def visible(db, owner, repo, citations, agent=None):
     if not citations:
         return []
     rows = db.execute(
-        f"""SELECT document_id,revision,scope,source,publisher,version,url,section,retired_at,
+        f"""SELECT document_id,revision,scope,source,kb_source_id,
+               publisher,version,url,section,retired_at,
                design,retrieved_at
         FROM ai_documents LEFT JOIN ai_official_sources USING(document_id,revision)
         WHERE {ACCESS} AND document_id=ANY(%s::uuid[])""",
@@ -160,6 +161,15 @@ def visible(db, owner, repo, citations, agent=None):
         row = active.get((c["document_id"], c["revision"]))
         if not row:
             return False
+        if row["kb_source_id"] or c.get("managed_url"):
+            if not row["kb_source_id"] or c.get("source") != row["source"]:
+                return False
+            chunk = db.execute(
+                """SELECT locator FROM ai_chunks
+                   WHERE document_id=%s AND revision=%s AND ordinal::text=%s""",
+                (row["document_id"], row["revision"], c.get("chunk_id")),
+            ).fetchone()
+            return bool(chunk and all(c.get(k) == v for k, v in chunk["locator"].items()))
         if not row["source"].startswith("official/"):
             return "official" not in c
         if row["publisher"] == "requirement":

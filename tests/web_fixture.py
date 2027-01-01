@@ -6,12 +6,13 @@ import secrets
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 
 from werkzeug.serving import make_server
 
 from app import app
 from services.ai_agent.limits import RateLimit
+from services.ai_agent.run_kb_url import serve
 from tests import cfw_web
 from tests.test_ai_web_profile import CLIENT, SERVER
 from tests.test_cfw_impact import FILES
@@ -130,6 +131,29 @@ def main():
             raise TimeoutError
         return read(ctx, query, *args)
 
+    calls = 0
+
+    def publisher(url, kind):
+        if url.endswith("/tree/"):
+            return b'<p>Tree index</p><a href="first">First</a><a href="second">Second</a>'
+        if url.endswith("/tree/first"):
+            return b"<p>First branch</p>"
+        if url.endswith("/tree/second"):
+            Event().wait(4)
+            return b"<p>Second branch</p>"
+        if url.endswith("/manual/"):
+            return b'<a href="start">Guide</a><a href="/other/file.txt">Other</a>'
+        if url.endswith(("/managed", "/pending")):
+            return b"<p>Juniper managed manual</p>"
+        if url.endswith("/slow"):
+            # Hold the first confirmation long enough to observe a reconnect and cancel.
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                Event().wait(4)
+            return b"<p>Slow synthetic manual</p>"
+        return b"<p>Orchid public manual</p>"
+
     with (
         patch.object(project_tests, "read", test_service),
         patch(
@@ -149,16 +173,15 @@ def main():
         ),
         patch(
             "services.ai_agent.storage.research_urls.fetch",
-            side_effect=lambda url, kind: (
-                b'<a href="start">Guide</a><a href="/other/file.txt">Other</a>'
-                if url.endswith("/manual/")
-                else b"<p>Orchid public manual</p>"
-            ),
+            side_effect=publisher,
         ),
         make_server("127.0.0.1", 0, app, threaded=True) as server,
     ):
         thread = Thread(target=server.serve_forever)
         thread.start()
+        stop = Event()
+        imports = Thread(target=serve, args=(app, stop))
+        imports.start()
         try:
             subprocess.run(
                 ["npm", "test"]
@@ -175,6 +198,8 @@ def main():
                 check=True,
             )
         finally:
+            stop.set()
+            imports.join()
             server.shutdown()
             thread.join()
 

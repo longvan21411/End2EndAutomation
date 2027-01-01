@@ -362,13 +362,21 @@ def attach(db, owner, repo, rows, targets):
         if key in targets and link["configuration"] == targets[key]["version"]:
             by_id[link["collection_id"]]["assignments"][key] = link["configuration"]
     for item in db.execute(
-        f"""SELECT m.collection_id,m.document_id,d.revision FROM
+        f"""SELECT m.collection_id,m.document_id,d.revision,m.document_revision FROM
         ai_research_members m JOIN ai_documents d USING(document_id)
-        WHERE m.collection_id=ANY(%s::uuid[]) AND d.revision=m.document_revision
+        WHERE m.collection_id=ANY(%s::uuid[])
+        AND (d.revision=m.document_revision OR d.kb_source_id IS NOT NULL)
         AND status='ready' AND {documents.ACCESS} ORDER BY document_id""",
         (list(by_id), owner, repo),
     ):
-        by_id[item.pop("collection_id")]["members"].append(item)
+        collection = by_id[item.pop("collection_id")]
+        pinned = item.pop("document_revision")
+        if pinned == item["revision"]:
+            collection["members"].append(item)
+        else:
+            collection.setdefault("stale_urls", []).append(
+                {"document_id": item["document_id"], "revision": pinned}
+            )
 
 
 def create(db, owner, data):

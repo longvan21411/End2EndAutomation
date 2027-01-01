@@ -130,7 +130,8 @@ def inventory(db, agent, owner, repo):
         FROM ai_documents d
         JOIN LATERAL (SELECT excerpt,version FROM ai_chunks
         WHERE document_id=d.document_id AND revision=d.revision ORDER BY ordinal LIMIT 1)c ON true
-        LEFT JOIN LATERAL (SELECT * FROM ai_project_sources
+        LEFT JOIN LATERAL (SELECT revision,authority,category,audience,created_at,expires_at,
+            withdrawn,document_revision,digest FROM ai_project_sources
         WHERE project=%s AND document_id=d.document_id ORDER BY revision DESC LIMIT 1)b ON true
         WHERE {documents.ACCESS} AND d.document_id=ANY(%s::uuid[]) AND d.scope=ANY(%s::text[])
         AND d.source NOT LIKE 'official/%%' ORDER BY d.document_id""",

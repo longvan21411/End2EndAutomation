@@ -6,6 +6,9 @@ export type Session = {
     title: string;
 };
 export type Citation = {
+    managed_url?: boolean;
+    revision?: number;
+    chunk_id?: string;
     source: string;
     page?: number;
     reference?: number;
@@ -111,7 +114,7 @@ export function service(
         path: string,
         method = "GET",
         data?: object,
-        key?: string,
+        key?: string | { ifMatch: number },
         token?: string,
         onRequestId?: (id: string) => void,
         workflowId?: string,
@@ -119,7 +122,9 @@ export function service(
         const headers = new Headers({ "X-AI-Tab": tab });
         if (workflowId) headers.set("X-AI-Workflow", workflowId);
         if (token) headers.set("Authorization", "Bearer " + token);
-        if (key) headers.set("Idempotency-Key", key);
+        if (typeof key === "object")
+            headers.set("If-Match", `"${key.ifMatch}"`);
+        else if (key) headers.set("Idempotency-Key", key);
         const file = data instanceof FormData;
         if (data && !file) headers.set("Content-Type", "application/json");
         const timeout = AbortSignal.timeout(
@@ -161,6 +166,13 @@ export function service(
                 if (!token) expired();
                 throw Error("Access denied. Check your individual token.");
             }
+            if (path.startsWith("/kb-url/"))
+                throw Object.assign(
+                    new Error(
+                        body?.error?.message || "Unable to load URL sources.",
+                    ),
+                    { status: response.status },
+                );
             if (path.includes("/requirements/"))
                 throw Object.assign(
                     new Error(

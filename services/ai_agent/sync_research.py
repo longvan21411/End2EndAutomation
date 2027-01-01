@@ -14,8 +14,12 @@ def run_due(app):
         if not users:
             raise ValueError("Configure individual accounts before synchronization")
         options = routes.rag_options()
-        jobs = db.execute("""SELECT document_id FROM ai_research_sync
+        jobs = db.execute("""SELECT document_id FROM ai_research_sync s
             JOIN ai_documents USING(document_id) WHERE next_check<=now()
+            AND (managed_source IS NULL OR EXISTS (
+                SELECT FROM ai_kb_url_pages p WHERE p.document_id=s.document_id
+                AND p.source_id=s.managed_source AND p.access_state!='withdrawn'
+                AND status='ready'))
             AND status!='deleting' ORDER BY next_check,document_id LIMIT 10""").fetchall()
     counts = Counter()
     for job in jobs:

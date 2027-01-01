@@ -323,25 +323,145 @@ def workbook(parts, out):
                 out.add(value, locator)
 
 
-class PageText(HTMLParser):
-    ignored = {"head", "script", "style", "template", "noscript", "iframe", "svg"}
+HTML_VERSION = "html-2"
 
-    def __init__(self):
+
+class PageText(HTMLParser):
+    """Bounded, non-rendering extraction. No requests, CSS evaluation or scripts."""
+
+    ignored = {
+        "head",
+        "script",
+        "style",
+        "template",
+        "noscript",
+        "iframe",
+        "svg",
+        "nav",
+        "footer",
+        "aside",
+        "form",
+        "button",
+        "canvas",
+    }
+    blocks = {"p", "div", "section", "article", "main", "br", "li", "tr", "blockquote"}
+    headings = {"h1", "h2", "h3", "h4", "h5", "h6"}
+    void = {
+        "br",
+        "hr",
+        "img",
+        "input",
+        "source",
+        "meta",
+        "link",
+        "wbr",
+        "area",
+        "base",
+        "col",
+        "embed",
+        "param",
+        "track",
+    }
+
+    def __init__(self, out):
         super().__init__()
+        self.out = out
         self.hidden = []
+        self.lines = []
         self.parts = []
+        self.pre = False
+        self.heading = None
+        self.path = []
+        self.lists = []
+        self.cells = 0
+
+    def line(self):
+        text = " ".join("".join(self.parts).split())
+        self.parts.clear()
+        if text:
+            self.lines.append(text)
+        if self.heading and text:
+            require(len(text) <= 512)
+            self.path = [(n, h) for n, h in self.path if n < self.heading]
+            self.path.append((self.heading, text))
+        self.heading = None
+
+    def flush(self):
+        if self.pre:
+            text = "".join(self.parts).strip("\n")
+            self.parts.clear()
+        else:
+            self.line()
+            text = "\n".join(self.lines)
+            self.lines.clear()
+        if text.strip():
+            self.out.add(
+                text,
+                {
+                    "parser": HTML_VERSION,
+                    "block": len(self.out.blocks) + 1,
+                    "headings": [h for _, h in self.path],
+                    "preformatted": self.pre,
+                },
+            )
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.ignored:
-            self.hidden.append(tag)
+        attrs = dict(attrs)
+        if (
+            self.hidden
+            or tag in self.ignored
+            or "hidden" in attrs
+            or attrs.get("aria-hidden") == "true"
+            or attrs.get("role") in ("navigation", "banner", "advertisement")
+        ):
+            if tag not in self.void:
+                require(len(self.hidden) < MAX_DEPTH)
+                self.hidden.append(tag)
+            return
+        if self.pre:
+            if tag == "br":
+                self.parts.append("\n")
+            return
+        if tag in self.headings or tag == "pre":
+            self.flush()
+            if tag == "pre":
+                self.pre = True
+            else:
+                self.heading = int(tag[1])
+        elif tag in self.blocks:
+            self.line()
+        if tag in ("ol", "ul"):
+            require(len(self.lists) < MAX_DEPTH)
+            self.lists.append(0 if tag == "ol" else None)
+        if tag == "li":
+            if self.lists and self.lists[-1] is not None:
+                self.lists[-1] += 1
+                self.parts.append(f"{self.lists[-1]}. ")
+            else:
+                self.parts.append("- ")
+        if tag == "tr":
+            self.cells = 0
+        if tag in ("td", "th"):
+            if self.cells:
+                self.parts.append(" | ")
+            self.cells += 1
 
     def handle_endtag(self, tag):
-        if self.hidden and self.hidden[-1] == tag:
-            self.hidden.pop()
+        if self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
+        elif self.pre:
+            if tag == "pre":
+                self.flush()
+                self.pre = False
+        elif tag in self.blocks or tag in self.headings:
+            self.line()
+        elif tag in ("ol", "ul") and self.lists:
+            self.lists.pop()
 
     def handle_data(self, data):
-        if not self.hidden and data.strip():
-            self.parts.append(" ".join(data.split()))
+        if not self.hidden:
+            self.parts.append(data)
 
 
 class PageLinks(HTMLParser):
@@ -349,8 +469,15 @@ class PageLinks(HTMLParser):
         super().__init__()
         self.links = []
         self.limited = False
+        self.restricted = False
 
     def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "meta" and (values.get("name") or "").lower() == "robots":
+            tokens = (values.get("content") or "").lower().replace(",", " ").split()
+            self.restricted |= bool(set(tokens) & {"nofollow", "none", "noindex"})
+        if "nofollow" in (values.get("rel") or "").lower().split():
+            return
         if tag != "a":
             return
         href = dict(attrs).get("href")
@@ -367,16 +494,20 @@ def parse(kind, data):
         parser = PageLinks()
         parser.feed(data.decode("utf-8-sig"))
         parser.close()
-        return {"links": parser.links, "limited": parser.limited}
+        return {
+            "links": [] if parser.restricted else parser.links,
+            "limited": parser.limited,
+            "restricted": parser.restricted,
+        }
     if kind in ("txt", "md"):
         lines(data, out, kind == "md")
     elif kind == "json":
         structured(data, out)
     elif kind == "html":
-        parser = PageText()
+        parser = PageText(out)
         parser.feed(data.decode("utf-8-sig"))
         parser.close()
-        out.add("\n".join(parser.parts), {})
+        parser.flush()
     elif kind == "pdf":
         pdf(data, out)
     elif kind in ("docx", "xlsx"):

@@ -1,9 +1,9 @@
 import { Download, Eye, Search } from "lucide-react";
+import { SourceReference } from "./source-reference";
 import { useEffect, useRef, useState } from "react";
 import {
     documentFormats,
     errorText,
-    locationOf,
     type Citation,
     type Api,
     type DocumentRow,
@@ -38,6 +38,7 @@ type UrlPreview = {
 };
 
 type Collection = {
+    stale_urls?: { document_id: string; revision: number }[];
     assignments: Record<string, string>;
     collection_id: string;
     category: string;
@@ -239,8 +240,9 @@ function CollectionSearch({
                                 }
                             >
                                 <strong>
-                                    {locationOf(citation)} · revision{" "}
-                                    {citation.revision}
+                                    <SourceReference citation={citation} />
+                                    {!citation.managed_url &&
+                                        " · revision " + citation.revision}
                                 </strong>
                                 <div>
                                     {freshness.expires_at
@@ -275,9 +277,11 @@ function CollectionSearch({
 export function ResearchCollections({
     api,
     onSaved,
+    focusUrl,
 }: {
     api: Api;
     onSaved: () => Promise<void>;
+    focusUrl?: string;
 }) {
     const [documents, setDocuments] = useState<DocumentRow[]>([]);
     const [items, setItems] = useState<Collection[]>([]);
@@ -460,6 +464,7 @@ export function ResearchCollections({
         }
     }
     const current = items.find((c) => c.collection_id === selected);
+    const focused = focusUrl && documents.find((d) => d.source === focusUrl);
     useEffect(() => {
         const controller = new AbortController();
         const scoped = api.scoped(controller.signal, () => setItems([]));
@@ -565,7 +570,52 @@ export function ResearchCollections({
             </p>
             {error && <p role="alert">{error}</p>}
             <p role="status">{busy ? "Updating collections…" : note}</p>
-            {access && sources.length > 0 && (
+            {focused && (
+                <section
+                    aria-label="Pinned revisions"
+                    style={{ overflowWrap: "anywhere" }}
+                >
+                    <strong>
+                        {focused.source} · revision {focused.revision}
+                    </strong>
+                    {items
+                        .filter((c) => !c.archived)
+                        .map((c) => {
+                            const pin = c.members.find(
+                                (m) => m.document_id === focused.document_id,
+                            );
+                            const stale = c.stale_urls?.find(
+                                (m) => m.document_id === focused.document_id,
+                            );
+                            const names = Object.keys(c.assignments)
+                                .map((id) => access?.targets[id]?.name)
+                                .filter(Boolean);
+                            return (
+                                <p key={c.collection_id}>
+                                    <button
+                                        disabled={busy}
+                                        onClick={() => select(c.collection_id)}
+                                    >
+                                        {c.name}
+                                    </button>{" "}
+                                    {stale
+                                        ? "Excluded · pinned revision " +
+                                          stale.revision +
+                                          " · reselect revision " +
+                                          focused.revision
+                                        : pin
+                                          ? "Pinned revision " +
+                                            pin.revision +
+                                            (names.length
+                                                ? " · " + names.join(", ")
+                                                : "")
+                                          : "Not included"}
+                                </p>
+                            );
+                        })}
+                </section>
+            )}
+            {!focusUrl && access && sources.length > 0 && (
                 <form
                     onSubmit={(e) => {
                         e.preventDefault();
@@ -752,7 +802,7 @@ export function ResearchCollections({
                     </fieldset>
                 </form>
             )}
-            {documents.some((d) => d.sync) && (
+            {!focusUrl && documents.some((d) => d.sync) && (
                 <fieldset className="research-options" disabled={busy}>
                     <legend>Automatic updates</legend>
                     {documents.map(
@@ -775,30 +825,34 @@ export function ResearchCollections({
                     )}
                 </fieldset>
             )}
-            <label>
-                Upload documents
-                <input
-                    type="file"
-                    multiple
-                    accept={documentFormats}
-                    disabled={busy}
-                    onChange={(e) => {
-                        const files = Array.from(e.target.files ?? []);
-                        e.target.value = "";
-                        void upload(files);
-                    }}
-                />
-            </label>
-            <p>
-                Up to 5 files · 20 MiB total · PDF, Markdown, TXT, DOCX, XLSX or
-                JSON. Spreadsheet formulas are skipped. Changed files with the
-                same name replace the indexed revision.
-            </p>
-            <ul aria-live="polite">
-                {results.map((result, i) => (
-                    <li key={i}>{result}</li>
-                ))}
-            </ul>
+            {!focusUrl && (
+                <>
+                    <label>
+                        Upload documents
+                        <input
+                            type="file"
+                            multiple
+                            accept={documentFormats}
+                            disabled={busy}
+                            onChange={(e) => {
+                                const files = Array.from(e.target.files ?? []);
+                                e.target.value = "";
+                                void upload(files);
+                            }}
+                        />
+                    </label>
+                    <p>
+                        Up to 5 files · 20 MiB total · PDF, Markdown, TXT, DOCX,
+                        XLSX or JSON. Spreadsheet formulas are skipped. Changed
+                        files with the same name replace the indexed revision.
+                    </p>
+                    <ul aria-live="polite">
+                        {results.map((result, i) => (
+                            <li key={i}>{result}</li>
+                        ))}
+                    </ul>
+                </>
+            )}
             <label>
                 Collection
                 <select
@@ -909,8 +963,12 @@ export function ResearchCollections({
                                                 m.revision === d.revision,
                                         )}
                                     />{" "}
-                                    {d.source} · {d.scope} · revision{" "}
-                                    {d.revision}
+                                    {d === focused ? (
+                                        <strong>{d.source}</strong>
+                                    ) : (
+                                        d.source
+                                    )}{" "}
+                                    · {d.scope} · revision {d.revision}
                                 </label>
                             ))}
                         </fieldset>

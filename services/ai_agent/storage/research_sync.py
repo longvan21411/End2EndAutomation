@@ -17,7 +17,7 @@ class Schedule(BaseModel):
 def schedule(db, owner, did, payload):
     chat.lock(db, f"documents:{owner}")
     row = documents.owned_document(db, owner, did)
-    if row["revision"] != payload.revision or row["status"] != "ready":
+    if row["kb_source_id"] or row["revision"] != payload.revision or row["status"] != "ready":
         raise chat.Conflict
     result = db.execute(
         """UPDATE ai_research_sync SET auto_update=%s,next_check=now()
@@ -52,12 +52,19 @@ def read(config, job):
 
 def check(db, config, options, users, did):
     chat.lock(db, f"research-sync:{did}")
+    if db.execute(
+        "SELECT 1 FROM ai_research_sync WHERE document_id=%s AND managed_source IS NOT NULL",
+        (did,),
+    ).fetchone():
+        from . import kb_sync
+
+        return kb_sync.check(db, config, options, users, did)
     job = db.execute(
         """SELECT s.*,d.owner_id,d.source,d.revision,d.content_hash,p.subject
         FROM ai_research_sync s JOIN ai_documents d USING(document_id)
         JOIN ai_principals p USING(owner_id)
         WHERE document_id=%s AND s.next_check<=now() AND d.status!='deleting'
-        AND d.scope='knowledge' AND p.issuer='configured-token'""",
+        AND d.kb_source_id IS NULL AND d.scope='knowledge' AND p.issuer='configured-token'""",
         (did,),
     ).fetchone()
     if not job:

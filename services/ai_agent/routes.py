@@ -94,6 +94,10 @@ from .storage import (
     documents,
     explorer,
     git_sources,
+    kb_connectors,
+    kb_jobs,
+    kb_sync,
+    kb_url,
     management,
     memory,
     meter,
@@ -232,7 +236,7 @@ def limits():
         g.ai_access_log = traces.record
     if request.endpoint not in {"ai_agent.upload_document", "ai_agent.upload_requirement_source"}:
         request.max_content_length = 128 * 1024
-    if request.method in {"POST", "DELETE", "PUT"} or request.endpoint in {
+    if request.method in {"POST", "DELETE", "PUT", "PATCH"} or request.endpoint in {
         "ai_agent.mcp_listing",
         "ai_agent.monitor",
     }:
@@ -424,6 +428,10 @@ def owned(view=None, *, schema=None):
             g.trace_db = None
             db = g.trace_db = connect(current_app.config["AI_DATABASE"])
             owner = g.trace_owner = chat.principal(db, g.ai_subject)
+            roots = [r.strip() for r in kb_roots().split(",")]
+            approved = ",".join(r for r in roots if research_urls.valid(r) and r.endswith("/"))
+            db.execute("SELECT set_config('ai.url_roots',%s,false)", (approved,))
+            g.kb_grants = kb_connectors.request_grants(db, current_app.config, g.ai_subject)
             with meter.collect(db, owner, g.request_id, request.endpoint.split(".")[-1]):
                 return view(db, owner, **kwargs)
         except requirement_profile.Refresh:
@@ -461,6 +469,14 @@ def owned(view=None, *, schema=None):
         except research_urls.FetchError:
             return error(
                 502, "fetch_failed", "Could not load a supported public document up to 2 MiB."
+            )
+        except kb_url.Missing:
+            return error(404, "not_found", "URL source unavailable.")
+        except kb_url.Duplicate:
+            return error(
+                409,
+                "duplicate_content",
+                "Duplicate content at a different source. No revision published.",
             )
         except research.Missing:
             return error(404, "not_found", "Collection unavailable.")
@@ -1061,6 +1077,7 @@ def list_sessions(db, owner, cursor, limit):
 
 
 def check_project_history(db, owner, sid):
+    chat.check_history(db, owner, sid)
     # Retain legacy history semantics for projects that never opted in.
     if db.execute(
         """SELECT 1 FROM ai_sessions s WHERE owner_id=%s AND session_id=%s
@@ -1345,6 +1362,11 @@ def playground(db, owner, payload):
     }
     if payload.collection:
         recheck()
+        refs = [hit["citation"] for hit in evidence.values()]
+        if retrieve.visible(db, owner, repository_access(), refs, agent) != refs:
+            raise chat.Conflict
+        if isinstance(response, dict) and response.get("status") == "completed":
+            result.update(answer=response["answer"], citations=response["citations"])
         result["collection"] = {**diagnostics, "matched": len({key[0] for key in evidence})}
     if isinstance(response, tuple) and "error" in response[0]:
         db.execute(
@@ -1426,6 +1448,7 @@ def submit_chat(db, owner, payload):
 
 
 def completed(db, owner, sid, reply, wid):
+    chat.check_history(db, owner, sid)
     filter_references(db, owner, reply)
     return {
         "session_id": sid,
@@ -2432,6 +2455,157 @@ def import_confluence(db, owner, payload):
     return serialize(row), code
 
 
+def kb_roots():
+    return current_app.config.get("AI_RESEARCH_URL_ROOTS", "")
+
+
+@ai_agent_bp.get("/kb-url/sources")
+@owned
+def kb_sources(db, owner, cursor, limit):
+    rows = kb_url.listing(db, owner, cursor, limit)
+    return collection(
+        [kb_url.settings(owner, row, kb_roots(), g.kb_grants) for row in rows], limit, "id"
+    )
+
+
+@ai_agent_bp.post("/kb-url/sources")
+@owned(schema=kb_url.Create)
+def create_kb_source(db, owner, payload):
+    row = kb_url.create(
+        db,
+        owner,
+        payload.name,
+        payload.url,
+        roots=kb_roots(),
+        provider=payload.provider,
+        grants=g.kb_grants,
+    )
+    return serialize({**row, "allowed": True}), 201
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>")
+@owned
+def kb_source(db, owner, sid, **kwargs):
+    return serialize(kb_url.settings(owner, kb_url.get(db, owner, sid), kb_roots(), g.kb_grants))
+
+
+@ai_agent_bp.patch("/kb-url/sources/<uuid:sid>")
+@owned(schema=kb_url.Update)
+def update_kb_source(db, owner, sid, payload):
+    row = kb_url.change(
+        db,
+        owner,
+        sid,
+        payload.expected_revision,
+        roots=kb_roots(),
+        grants=g.kb_grants,
+        name=payload.name,
+        url=payload.url,
+    )
+    return serialize({**row, "allowed": True})
+
+
+@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/preview")
+@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/refresh")
+@owned(schema=kb_url.Preview)
+def preview_kb_source(db, owner, sid, payload):
+    action = kb_url.acquisition(db, owner, sid, payload, current_app.config)
+    return action.preview(db, rag_options())
+
+
+@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/import")
+@owned(schema=kb_url.Confirm)
+def import_kb_source(db, owner, sid, payload):
+    key = request.headers.get("Idempotency-Key", "")
+    if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", key):
+        return error(400, "invalid_request", "Provide an import request key.")
+    jid = kb_jobs.enqueue(db, owner, sid, payload, key, current_app.config)
+    return {"job_id": jid, "status_url": f"/api/ai-agent/kb-url/jobs/{jid}"}, 202
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/schedule")
+@owned
+def kb_schedule(db, owner, sid, **kwargs):
+    return kb_sync.status(db, owner, sid, current_app.config)
+
+
+@ai_agent_bp.put("/kb-url/sources/<uuid:sid>/schedule")
+@owned(schema=kb_sync.Schedule)
+def set_kb_schedule(db, owner, sid, payload):
+    if payload.enabled and payload.interval_minutes not in kb_sync.intervals(current_app.config):
+        return error(400, "invalid_interval", "Choose an approved refresh interval.")
+    return kb_sync.configure(db, owner, sid, payload, current_app.config)
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/pages")
+@owned
+def kb_pages(db, owner, sid, cursor, limit):
+    kb_url.get(db, owner, sid)
+    rows = db.execute(
+        """SELECT page_id,url,checked_at,document_revision AS revision,
+        CASE WHEN ai_kb_visible(document_id) THEN document_id END AS document_id,
+        CASE WHEN ai_kb_visible(document_id) THEN 'ready' ELSE 'excluded' END AS state,
+        CASE WHEN ai_kb_visible(document_id) THEN NULL
+             WHEN (SELECT outcome FROM ai_kb_revisions r WHERE r.page_id=p.page_id
+                   ORDER BY sequence DESC LIMIT 1)='duplicate' THEN 'duplicate'
+             ELSE 'unavailable' END AS reason
+        FROM ai_kb_url_pages p WHERE owner_id=%s AND source_id=%s AND
+        (%s::uuid IS NULL OR page_id>%s) ORDER BY page_id LIMIT %s""",
+        (owner, sid, cursor, cursor, limit + 1),
+    ).fetchall()
+    return collection(rows, limit, "page_id")
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/pages/<uuid:pid>/revisions")
+@owned
+def kb_revisions(db, owner, sid, pid, cursor, limit):
+    source = kb_url.get(db, owner, sid)
+    kb_url.scope(owner, source).require(owner, kb_roots(), "configure", g.kb_grants)
+    if not db.execute(
+        "SELECT 1 FROM ai_kb_url_pages WHERE owner_id=%s AND source_id=%s AND page_id=%s",
+        (owner, sid, pid),
+    ).fetchone():
+        raise kb_url.Missing
+    rows = db.execute(
+        """SELECT event_id,revision,parser_version,retrieved_at,retired_at,outcome
+           FROM ai_kb_revisions WHERE page_id=%s AND (%s::uuid IS NULL OR sequence <
+               (SELECT sequence FROM ai_kb_revisions WHERE page_id=%s AND event_id=%s))
+           ORDER BY sequence DESC LIMIT %s""",
+        (pid, cursor, pid, cursor, limit + 1),
+    ).fetchall()
+    return collection(rows, limit, "event_id")
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/jobs")
+@owned
+def kb_history(db, owner, sid, cursor, limit):
+    return collection(kb_jobs.history(db, owner, sid, cursor, limit), limit, "job_id")
+
+
+@ai_agent_bp.get("/kb-url/jobs/<uuid:jid>")
+@owned
+def kb_job(db, owner, jid, **kwargs):
+    return serialize(kb_jobs.detail(db, owner, jid))
+
+
+@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/cancel")
+@owned
+def cancel_kb_job(db, owner, jid):
+    if request.get_data():
+        return error(400, "invalid_request", "Cancel does not accept a body.")
+    return serialize(kb_jobs.cancel(db, owner, jid))
+
+
+@ai_agent_bp.delete("/kb-url/sources/<uuid:sid>")
+@owned
+def archive_kb_source(db, owner, sid):
+    match = re.fullmatch(r'"([1-9][0-9]{0,9})"', request.headers.get("If-Match", ""))
+    if not match or int(match[1]) > 2147483647 or request.get_data():
+        return error(400, "invalid_request", "Send the quoted source revision in If-Match.")
+    kb_url.change(db, owner, sid, int(match[1]), archive=True)
+    return {"archived": True, "documents_retained": True}
+
+
 @ai_agent_bp.post("/research/urls/discover")
 @owned(schema=research_urls.Preview)
 def discover_research_urls(db, owner, payload):
@@ -2549,7 +2723,8 @@ def list_documents(db, owner, cursor, limit):
         s.pop("document_id"): s
         for s in db.execute(
             """SELECT document_id,auto_update,outcome,next_check FROM ai_research_sync
-        JOIN ai_documents USING(document_id) WHERE owner_id=%s AND document_id=ANY(%s::uuid[])""",
+        JOIN ai_documents USING(document_id) WHERE owner_id=%s AND kb_source_id IS NULL
+        AND document_id=ANY(%s::uuid[])""",
             (owner, [row["document_id"] for row in rows]),
         )
     }

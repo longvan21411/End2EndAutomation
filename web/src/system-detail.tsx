@@ -1,3 +1,4 @@
+import { UrlSources } from "./url-sources";
 import { ResearchCollections } from "./research-collections";
 import { ResearchMonitor } from "./research-monitor";
 import { UiWorkspace, uiTabs } from "./ui-workspace";
@@ -86,6 +87,23 @@ export function SystemDetail({
         s.name.includes(query.trim().toLowerCase()),
     );
     const editable = profile.profile && profile.revision !== undefined;
+    if (role.id === "kb_url")
+        return (
+            <article className="agent-detail system-detail">
+                <div className="agent-heading">
+                    <Bot />
+                    <h2>{role.name} Agent</h2>
+                    <span>System · v{role.version}</span>
+                </div>
+                <p>{role.description}</p>
+                <p>Dependencies · {role.dependencies.join(", ")}</p>
+                <UrlSources
+                    key={directory.subject}
+                    api={api}
+                    onSaved={refresh}
+                />
+            </article>
+        );
     const tabs = [
         "Overview",
         "Skills",

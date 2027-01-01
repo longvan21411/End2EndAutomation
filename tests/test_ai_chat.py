@@ -88,6 +88,7 @@ class ChatTests(unittest.TestCase):
 
     def test_history_budget(self):
         db = Mock()
+        db.execute.return_value.fetchone.return_value = None  # No revoked managed citation
         db.execute.return_value.fetchall.return_value = [
             {"question": "new", "answer": "reply"},
             {"question": "old", "answer": "a" * 16000},
@@ -113,7 +114,7 @@ class PostgresTests(unittest.TestCase):
         from services.ai_agent.agents.registry import CFW, CORE
 
         catalog = self.client.get(BASE + "/agents", headers=ALICE).json
-        self.assertEqual(len(catalog["system"]), 15)
+        self.assertEqual(len(catalog["system"]), 16)
         self.assertEqual(
             [(a["id"], a["name"]) for a in catalog["user"]],
             [("general", "General Assistant"), ("cfw", "CFW Agent"), ("fleat", "FLeaT Agent")],
@@ -249,11 +250,17 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200, result.text)
             return result.json
 
+        invalid = {**profile, "skills": {**profile["skills"], "kb_url": ["import"]}}
+        self.assertEqual(
+            self.client.post(path, headers=ALICE, json={**data, "profile": invalid}).status_code,
+            400,
+        )
         self.assertFalse(directory(BOB)["can_manage"])
         roles = {role["id"]: role for role in directory()["system"]}
         self.assertEqual(
             {k: r["required_skills"] for k, r in roles.items() if r["required_skills"]}, CORE
         )
+        self.assertEqual(roles["kb_url"]["project_skills"], [])
         self.assertEqual(roles["research"]["project_skills"], ["knowledge", "repository"])
         self.assertEqual(
             roles["requirement"]["project_skills"],
