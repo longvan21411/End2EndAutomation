@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Git pre-commit hook: Preventing Local Accidents & Enforcing Local Security Blocking
+set -e
+
+echo "🔍 Running pre-commit checks..."
+
+# ==============================================================================
+# 1. Branch Protection: Prevent direct commits to main/master
+# ==============================================================================
+CURRENT_BRANCH=$(git symbolic-ref --short HEAD 2>/dev/null || echo "unknown")
+if [ "$CURRENT_BRANCH" = "main" ] || [ "$CURRENT_BRANCH" = "master" ]; then
+    echo "❌ [Accident Prevention]: Direct commits to '$CURRENT_BRANCH' are forbidden!"
+    echo "   Please create and switch to a feature branch: git checkout -b feature/<name>"
+    exit 1
+fi
+
+# ==============================================================================
+# 2. Local Blocking: Hardcoded Credentials & Active JWT Tokens Detection
+# ==============================================================================
+STAGED_FILES=$(git diff --cached --name-only)
+
+# A. Block .env files from being committed (except .env.example)
+if echo "$STAGED_FILES" | grep -E '^(\.env|\.env\..*)$' | grep -v '\.env\.example$' >/dev/null; then
+    echo ""
+    echo "❌ [Local Blocking]: Commit ABORTED! Staged .env file detected."
+    echo "   Environment configuration containing secrets must never be committed."
+    echo "   The developer must sanitize the staging area before trying again:"
+    echo "     git restore --staged .env"
+    exit 1
+fi
+
+# B. Gitleaks Scanner
+GITLEAKS_BIN=""
+if command -v gitleaks >/dev/null 2>&1; then
+    GITLEAKS_BIN="$(command -v gitleaks)"
+elif [ -x ".venv/bin/gitleaks" ]; then
+    GITLEAKS_BIN=".venv/bin/gitleaks"
+elif [ -x "$HOME/.local/bin/gitleaks" ]; then
+    GITLEAKS_BIN="$HOME/.local/bin/gitleaks"
+fi
+
+if [ -n "$GITLEAKS_BIN" ]; then
+    echo "🔒 [Local Blocking]: Scanning staged changes with Gitleaks for secrets & active JWT tokens..."
+    if ! "$GITLEAKS_BIN" protect --staged --verbose --redact; then
+        echo ""
+        echo "================================================================================"
+        echo "❌ [Local Blocking]: Commit ABORTED by Gitleaks!"
+        echo "   Hardcoded credential(s) or active JWT token(s) detected in staged files."
+        echo "   The developer must sanitize the code before trying again:"
+        echo ""
+        echo "   Sanitization Steps:"
+        echo "     1. Replace hardcoded tokens/credentials with environment variables (os.getenv)."
+        echo "     2. If an active credential was exposed, revoke and rotate it immediately."
+        echo "     3. Unstage the offending file:   git restore --staged <file>"
+        echo "     4. Stage the sanitized file:     git add <file>"
+        echo "     5. Retry your commit:            git commit"
+        echo "================================================================================"
+        exit 1
+    fi
+else
+    echo "⚠️  [Local Blocking]: Gitleaks binary not found. Running fallback secret scanner..."
+    echo "   (Install Gitleaks via ./scripts/install-gitleaks.sh for full detection capabilities)"
+
+    # Fallback Check 1: Active JWT tokens (Header.Payload.Signature matching Base64 eyJ...)
+    if git diff --cached | grep -E 'eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}' >/dev/null; then
+        echo ""
+        echo "================================================================================"
+        echo "❌ [Local Blocking]: Commit ABORTED! Active JWT token detected in staged changes."
+        echo "   The developer must sanitize the code before trying again:"
+        echo "     - Remove the token and load it securely via os.getenv('JWT_TOKEN')."
+        echo "================================================================================"
+        exit 1
+    fi
+
+    # Fallback Check 2: Known tokens, API keys, private keys
+    if git diff --cached | grep -E 'ghp_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{82}|AKIA[0-9A-Z]{16}|sk_live_[0-9a-zA-Z]{24}|-----BEGIN (RSA|EC|DSA|OPENSSH|PRIVATE) KEY-----' >/dev/null; then
+        echo ""
+        echo "================================================================================"
+        echo "❌ [Local Blocking]: Commit ABORTED! Hardcoded credential/private key detected."
+        echo "   The developer must sanitize the code before trying again:"
+        echo "     - Remove the hardcoded credential and load it securely via environment variables."
+        echo "================================================================================"
+        exit 1
+    fi
+fi
+
+# ==============================================================================
+# 3. Check for Trailing Whitespace
+# ==============================================================================
+echo "🧹 Checking for trailing whitespace..."
+if git diff --cached --check | grep -q "trailing whitespace"; then
+    echo "❌ [Cleanup Error]: Trailing whitespace detected in staged files."
+    echo "   Please run formatting or clean trailing spaces before committing."
+    exit 1
+fi
+
+# ==============================================================================
+# 4. Run Linter & Formatter (Ruff)
+# ==============================================================================
+PYTHON_BIN=".venv/bin/python"
+if [ ! -f "$PYTHON_BIN" ]; then
+    PYTHON_BIN="python3"
+fi
+
+RUFF_BIN=".venv/bin/ruff"
+if [ -f "$RUFF_BIN" ]; then
+    echo "🎨 Running Ruff Linter & Formatter checks..."
+    $RUFF_BIN check .
+    $RUFF_BIN format --check .
+fi
+
+# ==============================================================================
+# 5. Run Automated Unit & Security Tests
+# ==============================================================================
+echo "🧪 Running automated tests..."
+$PYTHON_BIN -m unittest discover -s tests -p "test_*.py"
+
+echo "✅ All pre-commit checks and local blocking validations passed successfully!"
+exit 0

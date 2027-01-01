@@ -1,0 +1,13 @@
+{
+  "service_name": "FinQ Financial Analytics",
+  "version": "1.0.0",
+  "default_currency": "USD",
+  "risk_tolerance_threshold": 0.15,
+  "supported_assets": [
+    "EQUITY",
+    "CRYPTO",
+    "FOREX",
+    "COMMODITY"
+  ],
+  "cache_expiry_seconds": 300
+}

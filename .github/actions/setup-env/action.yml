@@ -1,0 +1,40 @@
+name: 'Reusable Environment Setup'
+description: 'Sets up Python 3.12 with pip caching and dependencies installation'
+
+inputs:
+  python-version:
+    description: 'Python version to set up'
+    required: false
+    default: '3.12'
+  requirements-file:
+    description: 'Path to requirements.txt'
+    required: false
+    default: 'requirements.txt'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 🐍 Set up Python ${{ inputs.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: 'pip'
+
+    - name: 📦 Install and Cache Dependencies
+      shell: bash
+      run: |
+        if grep -qs '^pillow @ ' "${{ inputs.requirements-file }}"; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libjpeg-dev zlib1g-dev libfreetype6-dev
+        fi
+        python -m pip install --upgrade pip
+        if [ -f "${{ inputs.requirements-file }}" ]; then
+          pip install -r "${{ inputs.requirements-file }}"
+        fi
+
+    - name: 🔍 Verify Environment Readiness
+      shell: bash
+      run: |
+        python --version
+        pip --version
+        echo "✅ Reusable Python environment successfully configured."

@@ -1,0 +1,34 @@
+"""Run one bounded batch from an external scheduler."""
+
+from collections import Counter
+
+from . import routes
+from .storage import chat, research_sync
+from .storage.database import connect
+
+
+def run_due(app):
+    config = app.config
+    with app.app_context(), connect(config["AI_DATABASE"]) as db:
+        users = routes.configured_users(config["AI_AGENT_TOKEN"] or "")
+        if not users:
+            raise ValueError("Configure individual accounts before synchronization")
+        options = routes.rag_options()
+        jobs = db.execute("""SELECT document_id FROM ai_research_sync
+            JOIN ai_documents USING(document_id) WHERE next_check<=now()
+            AND status!='deleting' ORDER BY next_check,document_id LIMIT 10""").fetchall()
+    counts = Counter()
+    for job in jobs:
+        with connect(config["AI_DATABASE"]) as db:
+            try:
+                outcome = research_sync.check(db, config, options, users, job["document_id"])
+            except chat.Conflict:
+                outcome = "busy"
+            counts[outcome] += 1
+    return counts
+
+
+if __name__ == "__main__":
+    from app import app
+
+    print(dict(run_due(app)))

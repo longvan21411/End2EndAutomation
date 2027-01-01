@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+        />
+        <title>Message workspace · Design proposal</title>
+        <style>
+            * {
+                box-sizing: border-box;
+            }
+            body {
+                --ink: #152236;
+                --accent: #184e47;
+                --space: 16px;
+                margin: 0;
+                background: #edf1f4;
+                color: var(--ink);
+                font:
+                    1rem/1.55 system-ui,
+                    sans-serif;
+            }
+            main {
+                width: min(100%, 50rem);
+                margin: auto;
+                padding: clamp(12px, 4vw, 36px);
+            }
+            header {
+                color: var(--accent);
+                font-weight: 700;
+                font-size: 0.8rem;
+                letter-spacing: 0.07em;
+            }
+            h1 {
+                font-size: clamp(1.5rem, 5vw, 2.4rem);
+                line-height: 1.15;
+            }
+            section {
+                margin: var(--space) 0;
+                padding: var(--space);
+                border-radius: 14px;
+                background: white;
+                border: 1px solid #ccd5df;
+            }
+            fieldset {
+                margin: 0;
+                padding: 0;
+                border: 0;
+                min-width: 0;
+            }
+            legend {
+                font-weight: 650;
+                margin-bottom: 8px;
+            }
+            label {
+                display: inline-block;
+                padding: 7px 5px;
+                cursor: pointer;
+            }
+            input {
+                accent-color: var(--accent);
+            }
+            :focus-visible {
+                outline: 3px solid #943704;
+                outline-offset: 3px;
+            }
+            textarea,
+            button {
+                font: inherit;
+                padding: 12px;
+                border-radius: 8px;
+                width: 100%;
+                min-width: 0;
+            }
+            textarea {
+                color: inherit;
+                resize: vertical;
+                border: 1px solid #64748b;
+            }
+            button {
+                background: var(--accent);
+                color: white;
+                border: 0;
+                min-height: 44px;
+            }
+            article {
+                display: none;
+                padding: var(--space);
+                background: #eaf5ef;
+                border-inline-start: 4px solid var(--accent);
+                margin-block: 12px;
+            }
+            #success:checked ~ section .success,
+            #empty:checked ~ section .empty,
+            #loading:checked ~ section .loading,
+            #error:checked ~ section .error {
+                display: block;
+            }
+            #loading:checked ~ section .action {
+                display: none;
+            }
+            .error {
+                color: #8b251b;
+                border-color: #ad3425;
+                background: #fff0ed;
+            }
+            [popover] {
+                margin: auto;
+                max-width: min(24rem, 90vw);
+                border: 1px solid var(--accent);
+                padding: 1.5rem;
+                border-radius: 14px;
+                color: var(--ink);
+            }
+            [popover]::backdrop {
+                background: rgb(21 34 54 / 30%);
+            }
+            button[popovertarget] {
+                cursor: pointer;
+            }
+            button[popovertarget]:hover {
+                background: #103630;
+            }
+            .error button {
+                margin-top: 12px;
+            }
+            summary {
+                cursor: pointer;
+                font-weight: 650;
+            }
+            .wireframe section,
+            .wireframe article,
+            .wireframe button {
+                background: white;
+                border: 2px dashed #475569;
+                color: var(--ink);
+                border-radius: 0;
+            }
+            .composer {
+                display: grid;
+                gap: 12px;
+                align-items: end;
+            }
+            @media (min-width: 640px) {
+                .inline .composer {
+                    grid-template-columns: minmax(0, 1fr) 8rem;
+                }
+            }
+        </style>
+    </head>
+    <body class="{{kind}} {{layout}}">
+        <main>
+            <header>DESIGN PROPOSAL · {{kind}} · {{layout}}</header>
+            <h1>Project conversation</h1>
+            <p>Generated preview. No messages leave this page.</p>
+            <fieldset>
+                <legend>Preview state</legend>
+                {{switches}}
+                <section aria-label="Proposed chat">
+                    <h2>Conversation</h2>
+                    <div aria-live="polite">{{states}}</div>
+                    <label for="message">Message</label>
+                    <div class="composer">
+                        <textarea
+                            id="message"
+                            rows="2"
+                            placeholder="Write a message"
+                            aria-describedby="hint"
+                        ></textarea>
+                        <button class="action" type="button" data-action="send">
+                            Send
+                        </button>
+                    </div>
+                    <p id="hint">
+                        Draft only. Use the state controls to simulate a
+                        response.
+                    </p>
+                </section>
+            </fieldset>
+            <div popover id="result" role="status">
+                <strong>Simulated response</strong>
+                <p>Your draft stays on this page. Nothing was sent.</p>
+                <button
+                    type="button"
+                    popovertarget="result"
+                    popovertargetaction="hide"
+                >
+                    Return to draft
+                </button>
+            </div>
+            <details>
+                <summary>Evidence and design notes</summary>
+                {{notes}}
+            </details>
+        </main>
+    </body>
+</html>

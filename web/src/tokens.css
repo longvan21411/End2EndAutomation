@@ -1,0 +1,239 @@
+.tokens.page {
+    width: min(1190px, 94%);
+    padding-top: 18px;
+    font-size: 14px;
+}
+.tokens .split,
+.tk-controls {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.tokens .split {
+    justify-content: space-between;
+}
+.tk-controls {
+    margin: 10px 0;
+}
+.tk-controls button,
+.tokens select,
+.tokens input {
+    border: 1px solid var(--edge);
+    background: var(--surface);
+    border-radius: 9px;
+    padding: 7px 10px;
+    max-width: min(220px, 100%);
+    font-size: 13px;
+}
+.tk-controls button:hover,
+.tk-controls button[aria-pressed="true"] {
+    color: var(--accent);
+    background: var(--tint);
+    border-color: var(--accent);
+}
+.tk-tabs button {
+    font-weight: 600;
+}
+.tokens article {
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 14px;
+    padding: 16px;
+    margin: 12px 0;
+    min-width: 0;
+}
+.tokens p,
+.tokens small {
+    color: var(--sub);
+    font-size: 13px;
+}
+.tokens p {
+    margin: 8px 0;
+}
+.tokens h3 {
+    margin: 14px 0 8px;
+    font-size: 16px;
+}
+.tokens article h3 {
+    margin-top: 0;
+}
+.tk-stats,
+.tk-grid {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.tk-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 12px 0;
+}
+.tk-stats article,
+.tk-grid article {
+    margin: 0;
+}
+.tk-stats strong {
+    display: block;
+    font-size: clamp(17px, 2vw, 24px);
+    font-weight: 640;
+    font-variant-numeric: tabular-nums;
+}
+.tk-stats article:first-child {
+    background: var(--tint);
+    color: var(--accent);
+}
+.tokens i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    background: var(--accent);
+    border-radius: 3px;
+    flex: none;
+}
+.tk-donut {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.tk-donut svg {
+    width: 32%;
+    max-width: 170px;
+    margin: auto;
+}
+.tk-donut > div {
+    flex: 1 1 190px;
+    min-width: 0;
+}
+.tk-donut button {
+    width: 100%;
+    padding: 6px;
+    text-align: left;
+}
+.tk-donut b {
+    margin-left: auto;
+    font-size: 12px;
+}
+.tk-trend {
+    width: 100%;
+    height: 135px;
+}
+.tk-trend circle {
+    cursor: pointer;
+}
+.tk-heat {
+    display: flex;
+    gap: 3px;
+}
+.tk-heat span {
+    flex: 1;
+    height: 20px;
+    border-radius: 3px;
+}
+.tokens h4 {
+    margin: 10px 0 4px;
+}
+.tk-table {
+    overflow: auto;
+}
+.tokens table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.tokens th,
+.tokens td {
+    text-align: right;
+    padding: 8px;
+    border-bottom: 1px solid var(--edge);
+}
+.tokens th {
+    font-size: 12px;
+    color: var(--sub);
+}
+.tokens th:first-child,
+.tokens td:first-child {
+    text-align: left;
+}
+.tokens td button,
+.tk-prompt,
+.token-link {
+    color: var(--accent);
+    font-weight: 550;
+}
+.token-link {
+    font-size: 13px;
+    flex-wrap: wrap;
+    padding: 6px 0;
+}
+.tk-bar {
+    display: flex;
+    border-radius: 5px;
+    height: 8px;
+    overflow: hidden;
+    background: var(--hover);
+    min-width: 78px;
+}
+.tk-bar span {
+    background: var(--accent);
+}
+.tokens .tk-output {
+    background: #0aa48e;
+}
+.tk-rank {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px;
+    width: 100%;
+    text-align: left;
+    padding: 7px;
+}
+.tk-rank .tk-bar {
+    grid-column: 1/-1;
+}
+.tk-entry {
+    padding: 12px 0;
+    border-top: 1px solid var(--edge);
+}
+.tk-entry small {
+    display: block;
+}
+.tk-prompt {
+    padding: 6px 0;
+    text-align: left;
+}
+.tk-entry dl > div {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.tk-entry dt {
+    min-width: 125px;
+    color: var(--sub);
+}
+.tk-entry dd {
+    margin: 0;
+}
+@media (max-width: 1050px) {
+    .tk-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .tk-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+@media (max-width: 540px) {
+    .tokens article {
+        padding: 12px;
+    }
+    .tokens .tk-controls {
+        gap: 5px;
+    }
+    .tokens select {
+        max-width: 100%;
+    }
+    .tokens .split {
+        gap: 4px;
+    }
+}

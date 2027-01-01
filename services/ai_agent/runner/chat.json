@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "origin": "http://127.0.0.1:4173",
+  "steps": ["open", "fill", "submit", "assert_reply"],
+  "triggers": ["Enter", "click"],
+  "controls": ["composer", "send", "reply", "error"],
+  "timeoutMs": 4000
+}

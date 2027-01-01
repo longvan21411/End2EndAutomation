@@ -1,0 +1,24 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment variables and secrets
+.env
+.env.local
+.env.*.local
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+*.pyc
+
+.ai-originals/
+
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/

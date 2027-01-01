@@ -1,0 +1,39 @@
+title = "End2EndAutomation Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Global allowlists for safe files, examples, and security test suites"
+paths = [
+    '''^\.env\.example$''',
+    '''^tests/test_local_blocking\.py$''',
+    '''^tests/test_remote_push\.py$''',
+    '''^tests/test_ci_gate\.py$''',
+    '''^tests/test_cd_gate\.py$''',
+    '''^tests/test_observability\.py$''',
+    '''^instruction\.md$''',
+    '''^CHECKLIST\.md$''',
+    '''^dev\.sh$''',
+    '''^scripts/dev-setup\.sh$''',
+]
+
+[[rules]]
+id = "active-jwt-token"
+description = "Active JSON Web Token (JWT) detected"
+regex = '''eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'''
+keywords = ["eyJ"]
+
+[[rules]]
+id = "hardcoded-credentials"
+description = "Hardcoded credential or secret assignment"
+regex = '''(?i)(api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret)\s*[:=]\s*['"][A-Za-z0-9_\-\.]{12,}['"]'''
+keywords = [
+    "api_key",
+    "secret_key",
+    "auth_token",
+    "access_token",
+    "client_secret",
+    "apikey",
+    "secretkey"
+]

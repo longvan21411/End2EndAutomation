@@ -1,0 +1,92 @@
+.monitor {
+    --success: #167252;
+    --success-bg: #e6f6ee;
+    --failure-bg: #fff0f2;
+}
+.dark .monitor {
+    --success: #8ae2bc;
+    --success-bg: #163c38;
+    --failure-bg: #432537;
+}
+.monitor .split,
+.monitor-controls {
+    flex-wrap: wrap;
+}
+.monitor-controls label {
+    font-size: 14px;
+    color: var(--sub);
+}
+.monitor select {
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 9px;
+    padding: 7px 10px;
+    color: var(--text);
+}
+.monitor .monitor-summary {
+    margin-top: 20px;
+    background: var(--tint);
+    border-color: transparent;
+}
+.monitor-summary strong {
+    font-size: 19px;
+}
+.monitor-summary span {
+    font-size: 14px;
+}
+.monitor-summary small {
+    margin-top: 7px;
+}
+.monitor-summary svg,
+.monitor-state svg {
+    width: 15px;
+    height: 15px;
+}
+.monitor-group h3 {
+    font-size: 16px;
+    margin: 22px 0 9px;
+}
+.monitor-group h3 svg,
+.monitor-controls svg {
+    color: var(--accent);
+}
+.monitor-group .box {
+    padding-block: 0;
+}
+.monitor-row {
+    padding: 13px 0;
+}
+.monitor-row + .monitor-row {
+    border-top: 1px solid var(--edge);
+}
+.monitor-row > small {
+    margin-top: 4px;
+}
+.monitor-state {
+    font-size: 13px;
+    font-weight: 600;
+    gap: 6px;
+    background: var(--hover);
+    color: var(--sub);
+    border-radius: 20px;
+    padding: 4px 10px;
+    text-transform: capitalize;
+}
+.monitor-state.pass {
+    background: var(--success-bg);
+    color: var(--success);
+}
+.monitor-state.fail {
+    background: var(--failure-bg);
+    color: var(--alert);
+}
+.monitor-row .line small {
+    font-variant-numeric: tabular-nums;
+}
+.model-check {
+    margin-top: 12px;
+}
+.model-check button {
+    flex: none;
+    color: var(--accent);
+}

@@ -1,0 +1,115 @@
+services:
+  catalog:
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    profiles: ["mcp"]
+    build: ./bmf-ai-agents/mcp_demo/CatalogApi
+
+  api:
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    profiles: ["ai"]
+    build: .
+    ports:
+      - "127.0.0.1:${PORT:-5000}:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      chromadb:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER:-ai_agent}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_agent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CHROMA_HOST: chromadb
+      AI_ORIGINALS_DIR: /app/.ai-originals
+      AI_AGENT_TOKEN: ${AI_AGENT_TOKEN:-}
+      AI_REQUESTS_PER_MINUTE: ${AI_REQUESTS_PER_MINUTE:-120}
+      AI_AGENT_USER_TOKENS: ${AI_AGENT_USER_TOKENS:-}
+      AI_SCHEDULED_SUBJECTS: ${AI_SCHEDULED_SUBJECTS:-}
+      AI_AGENT_ADMINS: ${AI_AGENT_ADMINS:-}
+      AI_GIT_TARGETS: ${AI_GIT_TARGETS:-[]}
+      AI_EXPLORER_ADMINS: ${AI_EXPLORER_ADMINS:-}
+      AI_BROWSER_TARGETS: ${AI_BROWSER_TARGETS:-[]}
+      AI_UI_INSPECTION_GRANTS: ${AI_UI_INSPECTION_GRANTS:-[]}
+      AI_UI_MEDIA_GRANTS: ${AI_UI_MEDIA_GRANTS:-[]}
+      AI_UI_MEDIA_KEY: ${AI_UI_MEDIA_KEY:-}
+      AI_UI_MODEL_RATES: ${AI_UI_MODEL_RATES:-}
+      AI_TEST_TARGETS: ${AI_TEST_TARGETS:-[]}
+      AI_USER_AGENTS: ${AI_USER_AGENTS:-}
+      AI_REQUIREMENT_EVIDENCE: ${AI_REQUIREMENT_EVIDENCE:-[]}
+      AI_REQUIREMENT_OBSERVATIONS: ${AI_REQUIREMENT_OBSERVATIONS:-[]}
+      AI_AGENT_TOOL_PERMISSIONS: ${AI_AGENT_TOOL_PERMISSIONS:-}
+      AI_CATALOG_ORIGIN: http://catalog:8080
+      AI_AGENT_APPROVERS: ${AI_AGENT_APPROVERS:-}
+      AI_REPOSITORY_READERS: ${AI_REPOSITORY_READERS:-}
+      AI_RESEARCH_URL_ROOTS: ${AI_RESEARCH_URL_ROOTS:-}
+      AI_CONFLUENCE_SITE: ${AI_CONFLUENCE_SITE:-}
+      AI_CONFLUENCE_CLOUD_ID: ${AI_CONFLUENCE_CLOUD_ID:-}
+      AI_CONFLUENCE_SPACES: ${AI_CONFLUENCE_SPACES:-}
+      AI_CONFLUENCE_TOKENS: ${AI_CONFLUENCE_TOKENS:-}
+      AI_SHAREPOINT_LIBRARY: ${AI_SHAREPOINT_LIBRARY:-}
+      AI_SHAREPOINT_TOKENS: ${AI_SHAREPOINT_TOKENS:-}
+      AI_CHUNK_SIZE: ${AI_CHUNK_SIZE:-360}
+      AI_CHUNK_OVERLAP: ${AI_CHUNK_OVERLAP:-60}
+      AI_MAX_DISTANCE: ${AI_MAX_DISTANCE:-1.30}
+      BMF_ENDPOINT: ${BMF_ENDPOINT:-}
+      BMF_DEPLOYMENT: ${BMF_DEPLOYMENT:-}
+      BMF_API_KEY: ${BMF_API_KEY:-}
+      BMF_API_VERSION: ${BMF_API_VERSION:-}
+      BMF_TEMPERATURE: ${BMF_TEMPERATURE:-0}
+      BMF_TIMEOUT_SECONDS: ${BMF_TIMEOUT_SECONDS:-10}
+      BMF_MAX_RETRIES: ${BMF_MAX_RETRIES:-1}
+      NO_PROXY: postgres,chromadb,127.0.0.1,localhost
+    volumes:
+      - ai_originals:/app/.ai-originals
+      - ai_models:/home/appuser/.cache/chroma
+    command: ["sh", "-ec", "python -m services.ai_agent.migrate && exec gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 2 --timeout 180 app:app"]
+
+  chromadb:
+    image: chromadb/chroma:1.5.9
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CHROMA_PORT:-8000}:8000"
+    volumes:
+      - chroma_data:/data
+    healthcheck:
+      # The image includes Bash but no curl or wget.
+      test:
+        - CMD
+        - bash
+        - -ec
+        - |
+          exec 3<>/dev/tcp/127.0.0.1/8000
+          printf 'GET /api/v2/heartbeat HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3
+          read -r protocol status rest <&3
+          test "$$status" = 200
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-ai_agent}
+      POSTGRES_USER: ${POSTGRES_USER:-ai_agent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  ai_originals:
+  ai_models:
+  chroma_data:
+  postgres_data:

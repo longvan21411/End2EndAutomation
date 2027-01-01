@@ -1,0 +1,19 @@
+# Linux only. Use when the model gateway listens on the host's loopback.
+services:
+  api:
+    network_mode: host
+    ports: !reset []
+    environment:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_PORT: ${POSTGRES_PORT:-5432}
+      CHROMA_HOST: 127.0.0.1
+      CHROMA_PORT: ${CHROMA_PORT:-8000}
+      AI_CATALOG_ORIGIN: http://127.0.0.1:${CATALOG_PORT:-5177}
+      NO_PROXY: 127.0.0.1,localhost
+      no_proxy: 127.0.0.1,localhost
+    command: ["sh", "-ec", "python -m services.ai_agent.migrate && exec gunicorn --bind 127.0.0.1:${PORT:-5000} --workers 2 --threads 2 --timeout 180 app:app"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT:-5000}/healthz', timeout=3)"]
+  catalog:
+    ports:
+      - "127.0.0.1:${CATALOG_PORT:-5177}:8080"
