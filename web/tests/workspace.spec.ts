@@ -1936,6 +1936,10 @@ test("KB URL settings persist, detect conflicts and archive without fetching", a
     const url = panel.getByLabel("Public HTTPS URL");
     const root = "https://docs.example.org/manual/";
     await expect(panel.getByText("No saved sources.")).toBeVisible();
+    const tools = panel.getByRole("region", { name: "Source tools" });
+    await expect(tools.getByRole("button")).toHaveCount(6);
+    await tools.getByRole("button", { name: /Refresh schedule/ }).click();
+    await expect(tools.getByText("No imported sources.")).toBeVisible();
     await name.fill("First");
     await url.fill("https://docs.example.org/other/");
     await url.press("Enter");
@@ -2026,6 +2030,13 @@ test("KB URL reader manages only personal sources", async ({ page }) => {
         .fill("https://docs.example.org/manual/Second");
     await button(page, "Add source").click();
     await expect(button(page, "Edit Reader notes")).toBeVisible();
+    const tools = panel.getByRole("region", { name: "Source tools" });
+    await tools.getByRole("button", { name: /Website crawl 1/ }).click();
+    await button(page, "Reader notes").click();
+    await expect(panel.getByLabel("Maximum depth")).toBeFocused();
+    await tools.getByRole("button", { name: /Preview & import 1/ }).click();
+    await button(page, "Reader notes").click();
+    await expect(button(page, "Preview Reader notes")).toBeFocused();
     await expect(panel.getByText("Assign to User Agents")).toHaveCount(0);
 });
 
@@ -2191,3 +2202,207 @@ test("KB URL resumes progress, cancels and retries from a fresh preview", async 
     await expect(history).toContainText("cancelled");
     await expect(history).toContainText("succeeded");
 });
+
+test("KB URL website discovery and selection survive worker pause", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    let panel = await openUrlSources(page);
+    const root = "https://docs.example.org/manual/docs/";
+    await panel.getByLabel("Source name").fill("Website fixture");
+    await panel.getByLabel("Public HTTPS URL").fill(root + "landing/");
+    await button(page, "Add source").click();
+    await expect(button(page, "Edit Website fixture")).toBeVisible();
+    await button(page, "Website crawl for Website fixture").click();
+    await button(page, "Use maximum crawl limits").click();
+    await expect(
+        panel.getByLabel("Maximum pages", { exact: true }),
+    ).toHaveValue("1500");
+    await panel.getByLabel("Content directory").fill(root);
+    await panel.getByLabel("Exclude URL prefixes").fill(root + "next/");
+    let polls = 0;
+    await page.route(/\/kb-url\/jobs\/[a-f0-9-]+$/, async (route) => {
+        if (++polls !== 2) return route.continue();
+        const response = await route.fetch();
+        await route.fulfill({
+            response,
+            json: {
+                ...(await response.json()),
+                snapshot: 0,
+                state: "failed",
+                stage: "stale",
+            },
+        });
+    });
+    await button(page, "Authorize discovery").press("Enter");
+    await expect(
+        panel.getByText("Discovery · ready", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByText("eligible 6")).toBeVisible();
+    await button(page, "Sources").click();
+    const refresh = page.waitForRequest("**/kb-url/sources/*/discover");
+    await button(page, "Refresh Website fixture").click();
+    expect((await refresh).postDataJSON()).toMatchObject({
+        directory: root,
+        exclude: [root + "next/"],
+    });
+    await expect(
+        panel.getByText("Discovery · ready", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByLabel("Exclude URL prefixes")).toHaveValue(
+        root + "next/",
+    );
+    await panel.getByRole("checkbox", { name: /docs\/catalog/ }).check();
+    await panel.getByRole("button", { name: "Next", exact: true }).click();
+    await panel.getByRole("checkbox", { name: /docs\/setup/ }).check();
+    await button(page, "Preview selection").click();
+    await expect(button(page, "Confirm selected pages")).toBeVisible();
+    await button(page, "Clear selection").click();
+    await expect(button(page, "Confirm selected pages")).toHaveCount(0);
+    await button(page, "Select all eligible").click();
+    await button(page, "Preview selection").click();
+    const keys: string[] = [];
+    await page.route("**/kb-url/jobs/*/confirm", async (route) => {
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (keys.length === 1) {
+            await route.fetch();
+            await route.abort();
+        } else await route.continue();
+    });
+    await button(page, "Confirm selected pages").click();
+    await expect(panel.getByRole("alert")).toContainText(
+        "Connection interrupted",
+    );
+    await button(page, "Confirm selected pages").click();
+    expect(keys).toEqual([keys[0], keys[0]]);
+    await button(page, "Pause").click();
+    await expect(button(page, "Resume")).toBeVisible();
+    await page.reload();
+    panel = await openUrlSources(page);
+    await button(page, "Website Crawl").click();
+    await button(page, "Resume").click();
+    await expect(
+        panel.getByText("Indexing · ready", { exact: true }),
+    ).toBeVisible();
+    await expect(panel.getByText("imported 6")).toBeVisible();
+    await button(page, "Knowledge Pages").click();
+    const report = panel.getByRole("region", { name: "Page report" });
+    await expect(report).toContainText("6 discovered · 6 saved · 6 searchable");
+    await report.getByLabel("Search titles and URLs").fill("catalog");
+    await expect(report.getByRole("listitem")).toHaveCount(1);
+    await report.getByText("Saved preview").click();
+    await expect(report.locator("details p")).toBeVisible();
+    await report.getByLabel("Page status").selectOption("Not saved");
+    await expect(report).toContainText("No matching pages");
+    await button(page, "Website Crawl").click();
+    await panel.getByText("Knowledge coverage and schedule").click();
+    await expect(panel.getByText("6 / 6 searchable · 100%")).toBeVisible();
+    await button(page, "Enable website schedule").click();
+    await button(page, "Disable website schedule").click();
+    await expect(button(page, "Enable website schedule")).toBeVisible();
+    await test.info().attach("Website desktop", {
+        body: await panel.screenshot(),
+        contentType: "image/png",
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await button(page, "History").click();
+    await expect(panel.getByText("imported 6")).toBeVisible();
+    await test.info().attach("Website mobile", {
+        body: await panel.screenshot(),
+        contentType: "image/png",
+    });
+    await button(page, "Website Crawl").click();
+    await button(page, "Authorize discovery").click();
+    await button(page, "Cancel run").click();
+    await expect(
+        panel.getByText("Discovery · cancelled", { exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await button(page, "Disconnect").click();
+    await expect(button(page, "Connect")).toBeVisible();
+    await login(page, process.env.TEST_READER!);
+    panel = await openUrlSources(page);
+    await expect(
+        panel.getByText("Website fixture", { exact: true }),
+    ).toHaveCount(0);
+    await expect(panel.getByText("imported 6")).toHaveCount(0);
+});
+
+test("KB URL delegated approval works without a restart", async ({ page }) => {
+    test.skip(
+        !process.env.RUN_KB_POLICY,
+        "Requires isolated managed policy fixture",
+    );
+    await login(page, process.env.TEST_ACCESS!);
+    let panel = await openUrlSources(page);
+    await button(page, "Settings").click();
+    const directory = "https://docs.example.org/manual/docs/";
+    await panel.getByLabel("Requested URL").fill(directory);
+    await panel.getByLabel("Justification").fill("Catalog docs");
+    await panel.getByRole("button", { name: "Submit request" }).click();
+    await expect(panel.getByText(/pending · revision 1/)).toBeVisible();
+    await expect(button(page, "approve")).toHaveCount(0);
+    await button(page, "Disconnect").click();
+    await expect(button(page, "Connect")).toBeVisible();
+    await login(page, process.env.TEST_REVIEWER!);
+    panel = await openUrlSources(page);
+    await button(page, "Settings").click();
+    page.on("dialog", (d) =>
+        d.type() === "prompt" ? d.accept("Fixture approved") : d.accept(),
+    );
+    await button(page, "approve").click();
+    await expect(panel.getByText(/^approved · revision 2/)).toBeVisible();
+    await button(page, "disable").click();
+    await expect(panel.getByText(/disabled · revision 3/)).toBeVisible();
+    await panel.getByText("Policy audit").click();
+    await expect(panel.getByText(/disable · https/)).toBeVisible();
+});
+
+if (process.env.RUN_KB_SCALE) {
+    test("KB URL scale inventory supports selection and cancellation under load", async ({
+        page,
+    }) => {
+        await login(page, process.env.TEST_ACCESS!);
+        const panel = await openUrlSources(page);
+        const publisherRequests: string[] = [];
+        page.on("request", (request) => {
+            if (request.url().startsWith("https://portal.example.org/"))
+                publisherRequests.push(request.url());
+        });
+        await panel.getByLabel("Source name").fill("Large inventory");
+        await panel
+            .getByLabel("Public HTTPS URL")
+            .fill(
+                "https://portal.example.org/docs/landing-page/doc-landing-page/",
+            );
+        await button(page, "Add source").click();
+        await button(page, "Website Crawl").click();
+        await panel.getByLabel("Discovery method").selectOption("sitemap");
+        await panel.getByLabel("Maximum pages").fill("1500");
+        await button(page, "Authorize discovery").click();
+        await expect(
+            panel.getByText("eligible 1500 · metadata 1", { exact: true }),
+        ).toBeVisible();
+        await expect(
+            panel.getByText("1501 results", { exact: false }),
+        ).toBeVisible();
+        await panel.getByLabel("Search inventory").fill("guide/1498");
+        await expect(
+            panel.getByRole("checkbox", { name: /1498/ }),
+        ).toBeVisible();
+        await button(page, "Select all eligible").click();
+        await expect(
+            panel.getByText("1500 selected", { exact: true }),
+        ).toBeVisible();
+        await button(page, "Preview selection").click();
+        await button(page, "Confirm selected pages").click();
+        await expect(panel.getByText(/selected 1500/)).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await button(page, "Cancel run").click();
+        await expect(
+            panel.getByText("Indexing · cancelled", { exact: true }),
+        ).toBeVisible();
+        await expect(panel.getByText(/cancelled 1[0-9]{3}/)).toBeVisible();
+        expect(publisherRequests).toEqual([]);
+    });
+}

@@ -46,3 +46,13 @@ Migration 061 stores one strict public URL spelling in url for single mode. Only
 Migration 062 records a preview purpose and source revision, plus a managed source ID on documents. Application requests set approved directories on their own SQL connection. The visibility predicate denies managed rows without a current root, linked ready page and matching revision. Legacy document writes cannot adopt a managed ID. An archive retains document storage but withdraws the page. The same URL cannot replace a retained document via another source.
 
 The isolated parser records html-2, block number, heading path and preformatted state in HTML chunk locators. Keep the embedding version independent. The preview checksum includes the parser version. To migrate old extraction, use Refresh and confirm the reindex decision. No automatic rewrite or change to collection pins occurs. Only static HTML text is supported. Navigation, hidden regions and scripts are dropped without executing markup. Complex layouts and JavaScript-generated content may require a separately supplied document.
+
+## Website inventories (069)
+
+The discovery job ID identifies an immutable completed inventory. Each job stores its scope, policy fingerprint and limits. Inventory positions are unique per URL within the run. Owner and source composite keys bind expiring selections to discovery. Confirmation copies only selected rows into a separate job. The queued paused stage retains the active owner slot. Each claim reserves up to 2 MiB before a read, refunds unused bytes on success and commits one outcome. A database host clock and session lock coordinate workers. Publication binds sibling citations to the importing job and current approved roots. Disable new intake and drain or cancel all active website jobs before rolling back readers.
+
+## Policy and website schedules (070–071)
+
+The deployment policy generation changes in the same transaction as public access decisions. A request's generation must still match for managed output. Rules retain requester identity, decisions retain reviewer identity and an idempotent receipt. Environment roots and exact index URLs bound delegated authority.
+
+Each optional website schedule binds a complete job, generation, interval and two independent publication permissions. A source revision change disables the schedule. A unique occurrence and an owner job slot serialize dispatch. Scheduled discovery records page hashes and observations. Only a successful complete run can advance the comparable baseline. A separate confirmed removal job can mark an existing page withdrawn through the normal revision trigger. Original files and independent copies remain in place.

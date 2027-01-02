@@ -35,6 +35,7 @@ start
 if [[ ${1:-} == research-recovery ]]; then
     umask 077
     export AI_ORIGINALS_DIR="$work/source" RUN_RESEARCH_RECOVERY=1
+    export KB_RECOVERY_MANIFEST="$work/recovery.sha256"
     mkdir "$work/source" "$work/restored"
     fixture=tests.test_research_recovery.Recovery
     "$python_bin" -m unittest "$fixture.test_legacy"
@@ -49,6 +50,7 @@ if [[ ${1:-} == research-recovery ]]; then
     }
     vector_archive -cf - . > "$work/vectors.tar"
     tar -C "$work/source" -cf - . | tar -C "$work/restored" -xf -
+    restore_start=$SECONDS
     project="$source_project-restore"
     export AI_ORIGINALS_DIR="$work/restored"
     compose up -d --wait postgres
@@ -57,10 +59,14 @@ if [[ ${1:-} == research-recovery ]]; then
     vector_archive -xf - < "$work/vectors.tar"
     start
     "$python_bin" -m unittest "$fixture.test_restore"
-    echo "PASS research upgrade and recovery"
+    echo "PASS research upgrade and recovery ($((SECONDS - restore_start)) seconds)"
     exit 0
 fi
 "$python_bin" -m services.ai_agent.migrate
+if [[ ${1:-} == kb-url-scale ]]; then
+    RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_kb_url_scale
+    exit 0
+fi
 if [[ ${1:-} == tests.test_kb_url* || ${1:-} == tests.test_cfw_* || ${1:-} == tests.test_research_collections* ]]; then
     RUN_AI_RAG=1 "$python_bin" -m unittest "$@"
     exit 0

@@ -1,6 +1,6 @@
 # Evaluation and release gates
 
-See the [Phase 17 scorecard v1](SCORECARD_V1.md) for frozen cases, measurements and acceptance evidence.
+See the [Phase 17 scorecard v1](SCORECARD_V1.md) and [Phase 23 scorecard v2](SCORECARD_V2.md) for frozen cases, measurements and acceptance evidence.
 
 ## Evidence levels
 
@@ -25,7 +25,7 @@ Run from repository root. Check [setup](../../../CHECKLIST.md), Python environme
 | Web | `RUN_AI_WEB=1 AI_WEB_GREP="Research collections" bash scripts/check-ai-rag.sh` with CHROMIUM_PATH configured. Add a matching KB URL selection when tests exist. |
 | Release | Full browser fixture with `RUN_AI_WEB=1 bash scripts/check-ai-rag.sh` and AI_WEB_GREP unset. Run `bash scripts/check-ai-release.sh "$AI_TEST_IMAGE"` with a locally built candidate tag, backend suites, populated upgrade, restart, withdrawal and restore rehearsal. |
 
-The current RAG runner dispatches selected modules when the first argument begins with tests.test_kb_url, tests.test_research_collections or tests.test_cfw_. Use `bash scripts/check-ai-rag.sh tests.test_kb_url` for the focused source suite. The separate research-recovery mode restores a legacy fixture and checks KB URL persistence from populated 060 upgrades. The browser fixture builds the app, sets credentials and patches the publisher. It cannot validate live access. Keep RUN_LIVE_BMF unset for baseline runs.
+The current RAG runner dispatches selected modules when the first argument begins with tests.test_kb_url, tests.test_research_collections or tests.test_cfw_. Use `bash scripts/check-ai-rag.sh tests.test_kb_url` for the focused source suite. The separate research-recovery mode restores a legacy fixture and checks KB URL persistence from a populated 068 upgrade by default. The browser fixture builds the app, sets credentials and patches the publisher. It cannot validate live access. Keep RUN_LIVE_BMF unset for baseline runs.
 
 Inspect discovered test counts and skips. Add focused tests for the guide's new behavior before running baseline selections. Include Git, React Node, UI/UX, Requirement and CFW profile smoke tests after shared role or grant changes. Compare grants and old session behavior before and after migration.
 
@@ -41,3 +41,19 @@ Version a synthetic corpus with two owners, two eligible profiles, a denied prof
 ## Readiness
 
 Phase 12 demonstrates private single-page use. Phase 18 needs current evidence for all phases, live approved public and enterprise reads, scheduled execution, monitoring ownership, backup restore, rollback and regression. Report each as pass, fail, skipped or unknown. Any unresolved required item blocks release. Record remaining optional exclusions explicitly.
+
+## Extension rehearsal
+
+Use disposable stores, cached embeddings and simulated publishers. Keep all live flags unset. Run the shared suites above and these additional checks. The browser commands need the approved local Chromium executable in CHROMIUM_PATH.
+
+```bash
+bash scripts/check-ai-rag.sh kb-url-scale
+bash scripts/check-ai-rag.sh research-recovery
+KB_RECOVERY_BASE=060 bash scripts/check-ai-rag.sh research-recovery
+RUN_AI_WEB=1 RUN_KB_SCALE=1 AI_WEB_GREP='KB URL scale inventory' bash scripts/check-ai-rag.sh
+RUN_AI_WEB=1 RUN_KB_POLICY=1 RUN_REQUIREMENT_WORKSPACE=1 AI_WEB_GREP='Requirement workspace private baseline|KB URL delegated approval' bash scripts/check-ai-rag.sh
+RUN_UI_WORKSPACE=1 bash scripts/check-browser-jobs.sh tests.test_ui_workspace
+bash scripts/check-ai-release.sh "$CANDIDATE" "$PREVIOUS"
+```
+
+Keep scale and delegated policy journeys separate from the default browser environment. Capture the KB_URL_V2 metrics and compare the pinned generator digest before comparing runs. Both recovery variants migrate twice and compare the SQL manifest after restoring SQL, Chroma and originals. The two-image rehearsal is required for Phase 23. Record each reader's access results and stop on any unexpected citation or disclosure.

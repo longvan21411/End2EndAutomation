@@ -1,5 +1,6 @@
 """Review one public document before indexing it in the caller's private library."""
 
+import os
 import re
 import subprocess
 import sys
@@ -27,12 +28,33 @@ class Denied(Exception):
     pass
 
 
-class FetchError(Exception):
+class Removed(Denied):
     pass
+
+
+class FetchError(Exception):
+    reason = "fetch_failed"
+    message = "Check the HTTP response, document format and 2 MiB size limit."
 
 
 class FetchTimeout(FetchError):
-    pass
+    reason = "timeout"
+    message = "The publisher request timed out. Check network access and retry."
+
+
+class ResolutionError(FetchError):
+    reason = "dns_failed"
+    message = "Cannot resolve the publisher hostname. Check server DNS or proxy settings."
+
+
+class TLSError(FetchError):
+    reason = "tls_failed"
+    message = "Secure connection failed. Check the publisher certificate and server trust store."
+
+
+class ConnectionFailed(FetchError):
+    reason = "connection_failed"
+    message = "Cannot reach the publisher. Check server network and proxy access."
 
 
 def valid(url):
@@ -100,6 +122,12 @@ def candidates(url, root, data, *, crawl=False):
 
 
 def fetch(url, kind):
+    env = {}
+    hosts = os.getenv("AI_URL_PROXY_HOSTS", "").split(",")
+    if valid(url) and urlsplit(url).hostname in {h.strip() for h in hosts}:
+        if not os.getenv("AI_URL_PROXY"):
+            raise ConnectionFailed
+        env["AI_URL_PROXY"] = os.environ["AI_URL_PROXY"]
     try:
         result = subprocess.run(
             [sys.executable, "-I", url_fetch.__file__, kind],
@@ -107,12 +135,17 @@ def fetch(url, kind):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=12,
-            env={},
+            env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise FetchTimeout from exc
     except OSError as exc:
         raise FetchError from exc
+    failure = {5: ResolutionError, 6: TLSError, 7: FetchTimeout, 8: ConnectionFailed}
+    if result.returncode in failure:
+        raise failure[result.returncode]
+    if result.returncode == 4:
+        raise Removed
     if result.returncode == 3:
         raise Denied
     if result.returncode or not 0 < len(result.stdout) <= url_fetch.LIMIT:

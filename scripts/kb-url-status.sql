@@ -8,9 +8,11 @@ WITH outcomes AS (
 ), backlog AS (
     SELECT count(*) FILTER (WHERE state='queued') AS queued,
            count(*) FILTER (WHERE state='running') AS running,
+           count(*) FILTER (WHERE stage='paused') AS paused,
+           count(*) FILTER (WHERE website IS NOT NULL) AS website_jobs,
            count(*) FILTER (WHERE lease_until<=now()) AS expired,
            greatest(0,extract(epoch FROM now()-min(due_at)
-               FILTER (WHERE state='queued')))::bigint AS lag_seconds
+               FILTER (WHERE state='queued' AND stage!='paused')))::bigint AS lag_seconds
     FROM ai_kb_url_jobs WHERE state IN ('queued','running')
 )
 SELECT backlog.*, outcomes.*,

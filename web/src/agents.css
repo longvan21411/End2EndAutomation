@@ -831,6 +831,52 @@ dialog.agent-picker.agent-preview {
     white-space: normal;
     overflow-wrap: anywhere;
 }
+.kb-tools {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+    gap: 1px;
+    background: var(--edge);
+    border-block: 1px solid var(--edge);
+}
+.kb-tools button,
+#kb-tool-sources button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 11px 12px;
+    background: var(--surface);
+    color: inherit;
+    border: 0;
+    border-radius: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.kb-tools svg,
+#kb-tool-sources svg {
+    color: var(--accent);
+    flex-shrink: 0;
+}
+.kb-tools button span {
+    margin-left: auto;
+    color: var(--sub);
+    font-variant-numeric: tabular-nums;
+}
+.kb-tools button:is([aria-expanded="true"], :hover),
+#kb-tool-sources button:hover {
+    background: var(--tint);
+    color: var(--accent);
+}
+#kb-tool-sources:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    max-height: 10rem;
+    overflow: auto;
+    border-bottom: 1px solid var(--edge);
+}
+#kb-tool-sources button {
+    max-width: 100%;
+}
 .research-fields {
     display: grid;
     gap: 12px;
@@ -851,4 +897,53 @@ dialog.agent-picker.agent-preview {
     max-height: 18rem;
     min-width: 0;
     overflow-wrap: anywhere;
+}
+
+.website-workspace {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.kb-pages ul {
+    padding: 0;
+    list-style: none;
+}
+.kb-page-tools,
+.kb-pages li {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+    gap: 0.75rem;
+}
+.kb-pages li {
+    border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+.kb-pages small {
+    display: block;
+    margin-top: 0.25rem;
+}
+.kb-pages summary {
+    margin-top: 0.5rem;
+    cursor: pointer;
+}
+.website-workspace fieldset {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+    gap: 0.75rem;
+    min-width: 0;
+}
+.website-workspace label {
+    display: grid;
+    gap: 0.3rem;
+    min-width: 0;
+}
+.website-workspace li {
+    padding-block: 0.5rem;
+}
+.website-workspace li label {
+    display: flex;
+    align-items: start;
+}
+.website-workspace input:not([type="checkbox"]),
+.website-workspace select {
+    width: 100%;
+    min-width: 0;
 }

@@ -95,9 +95,12 @@ from .storage import (
     explorer,
     git_sources,
     kb_connectors,
+    kb_coverage,
     kb_jobs,
+    kb_policy,
     kb_sync,
     kb_url,
+    kb_website,
     management,
     memory,
     meter,
@@ -412,6 +415,8 @@ def owned(view=None, *, schema=None):
     def wrapped(**kwargs):
         if not g.get("ai_subject"):
             return error(403, "user_required", "An individual credential is required.")
+        if view.__name__.startswith("website_") and current_app.config.get("AI_KB_WEBSITE") != "1":
+            return error(404, "not_found", "Website discovery unavailable.")
         try:
             if schema:
                 if not request.is_json:
@@ -428,12 +433,20 @@ def owned(view=None, *, schema=None):
             g.trace_db = None
             db = g.trace_db = connect(current_app.config["AI_DATABASE"])
             owner = g.trace_owner = chat.principal(db, g.ai_subject)
+            g.kb_config = kb_policy.effective(db, current_app.config)
+            db.execute(
+                "SELECT set_config('ai.kb_generation',%s,false)",
+                (str(g.kb_config.get("KB_GENERATION", 0)),),
+            )
             roots = [r.strip() for r in kb_roots().split(",")]
             approved = ",".join(r for r in roots if research_urls.valid(r) and r.endswith("/"))
             db.execute("SELECT set_config('ai.url_roots',%s,false)", (approved,))
             g.kb_grants = kb_connectors.request_grants(db, current_app.config, g.ai_subject)
             with meter.collect(db, owner, g.request_id, request.endpoint.split(".")[-1]):
-                return view(db, owner, **kwargs)
+                result = view(db, owner, **kwargs)
+                if not view.__name__.startswith("policy_"):
+                    kb_policy.current(db, g.kb_config)
+                return result
         except requirement_profile.Refresh:
             return error(
                 409, "profile_changed", "Reload the requirement profile or start a new chat."
@@ -466,10 +479,8 @@ def owned(view=None, *, schema=None):
             return error(502, "confluence_unavailable", "Could not read the Confluence page.")
         except research_urls.Denied:
             return error(403, "agent_denied", "Use a URL under an approved HTTPS directory.")
-        except research_urls.FetchError:
-            return error(
-                502, "fetch_failed", "Could not load a supported public document up to 2 MiB."
-            )
+        except research_urls.FetchError as exc:
+            return error(502, exc.reason, exc.message)
         except kb_url.Missing:
             return error(404, "not_found", "URL source unavailable.")
         except kb_url.Duplicate:
@@ -2456,7 +2467,13 @@ def import_confluence(db, owner, payload):
 
 
 def kb_roots():
-    return current_app.config.get("AI_RESEARCH_URL_ROOTS", "")
+    return g.kb_config.get("AI_RESEARCH_URL_ROOTS", "")
+
+
+def website_flag(row):
+    if g.kb_config.get("AI_KB_WEBSITE") == "1" and row["provider"] == "url" and row["allowed"]:
+        row["website_enabled"] = True
+    return row
 
 
 @ai_agent_bp.get("/kb-url/sources")
@@ -2464,7 +2481,9 @@ def kb_roots():
 def kb_sources(db, owner, cursor, limit):
     rows = kb_url.listing(db, owner, cursor, limit)
     return collection(
-        [kb_url.settings(owner, row, kb_roots(), g.kb_grants) for row in rows], limit, "id"
+        [website_flag(kb_url.settings(owner, row, kb_roots(), g.kb_grants)) for row in rows],
+        limit,
+        "id",
     )
 
 
@@ -2480,7 +2499,7 @@ def create_kb_source(db, owner, payload):
         provider=payload.provider,
         grants=g.kb_grants,
     )
-    return serialize({**row, "allowed": True}), 201
+    return serialize(website_flag({**row, "allowed": True})), 201
 
 
 @ai_agent_bp.get("/kb-url/sources/<uuid:sid>")
@@ -2502,14 +2521,14 @@ def update_kb_source(db, owner, sid, payload):
         name=payload.name,
         url=payload.url,
     )
-    return serialize({**row, "allowed": True})
+    return serialize(website_flag({**row, "allowed": True}))
 
 
 @ai_agent_bp.post("/kb-url/sources/<uuid:sid>/preview")
 @ai_agent_bp.post("/kb-url/sources/<uuid:sid>/refresh")
 @owned(schema=kb_url.Preview)
 def preview_kb_source(db, owner, sid, payload):
-    action = kb_url.acquisition(db, owner, sid, payload, current_app.config)
+    action = kb_url.acquisition(db, owner, sid, payload, g.kb_config)
     return action.preview(db, rag_options())
 
 
@@ -2519,22 +2538,22 @@ def import_kb_source(db, owner, sid, payload):
     key = request.headers.get("Idempotency-Key", "")
     if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", key):
         return error(400, "invalid_request", "Provide an import request key.")
-    jid = kb_jobs.enqueue(db, owner, sid, payload, key, current_app.config)
+    jid = kb_jobs.enqueue(db, owner, sid, payload, key, g.kb_config)
     return {"job_id": jid, "status_url": f"/api/ai-agent/kb-url/jobs/{jid}"}, 202
 
 
 @ai_agent_bp.get("/kb-url/sources/<uuid:sid>/schedule")
 @owned
 def kb_schedule(db, owner, sid, **kwargs):
-    return kb_sync.status(db, owner, sid, current_app.config)
+    return kb_sync.status(db, owner, sid, g.kb_config)
 
 
 @ai_agent_bp.put("/kb-url/sources/<uuid:sid>/schedule")
 @owned(schema=kb_sync.Schedule)
 def set_kb_schedule(db, owner, sid, payload):
-    if payload.enabled and payload.interval_minutes not in kb_sync.intervals(current_app.config):
+    if payload.enabled and payload.interval_minutes not in kb_sync.intervals(g.kb_config):
         return error(400, "invalid_interval", "Choose an approved refresh interval.")
-    return kb_sync.configure(db, owner, sid, payload, current_app.config)
+    return kb_sync.configure(db, owner, sid, payload, g.kb_config)
 
 
 @ai_agent_bp.get("/kb-url/sources/<uuid:sid>/pages")
@@ -2609,7 +2628,7 @@ def archive_kb_source(db, owner, sid):
 @ai_agent_bp.post("/research/urls/discover")
 @owned(schema=research_urls.Preview)
 def discover_research_urls(db, owner, payload):
-    return research_urls.discover(payload.url, current_app.config.get("AI_RESEARCH_URL_ROOTS", ""))
+    return research_urls.discover(payload.url, g.kb_config.get("AI_RESEARCH_URL_ROOTS", ""))
 
 
 @ai_agent_bp.post("/research/urls/preview")
@@ -2621,7 +2640,7 @@ def preview_research_url(db, owner, payload):
             rag_options(),
             owner,
             payload.url,
-            current_app.config.get("AI_RESEARCH_URL_ROOTS", ""),
+            g.kb_config.get("AI_RESEARCH_URL_ROOTS", ""),
         )
     )
 
@@ -2635,7 +2654,7 @@ def import_research_url(db, owner, payload):
             rag_options(),
             owner,
             payload.preview_id,
-            current_app.config.get("AI_RESEARCH_URL_ROOTS", ""),
+            g.kb_config.get("AI_RESEARCH_URL_ROOTS", ""),
         )
     except chat.Conflict:
         return error(409, "preview_changed", "Preview expired or source changed. Preview again.")
@@ -2651,14 +2670,16 @@ def research_monitoring(db, owner, **kwargs):
 @ai_agent_bp.get("/research/targets")
 @owned
 def research_targets(db, owner, **kwargs):
-    library = sharepoint.grant(current_app.config, g.ai_subject)
-    connector = confluence.grant(current_app.config, g.ai_subject)
+    library = sharepoint.grant(g.kb_config, g.ai_subject)
+    connector = confluence.grant(g.kb_config, g.ai_subject)
     return {
         "confluence": connector.base if connector else None,
         "sharepoint": library.base if library else None,
         "targets": collection_targets(db),
         "can_assign": agent_admin(),
-        "url_imports": bool(current_app.config.get("AI_RESEARCH_URL_ROOTS", "").strip()),
+        "url_policy": current_app.config.get("AI_KB_POLICY") == "managed",
+        "policy_admin": kb_policy.admin(current_app.config, g.ai_subject),
+        "url_imports": bool(g.kb_config.get("AI_RESEARCH_URL_ROOTS", "").strip()),
     }
 
 
@@ -4228,3 +4249,154 @@ def requirement_handoff_view(db, owner, identifier, payload):
     if not isinstance(result, dict):
         return result
     return result, 200, {"Cache-Control": "private, no-store"}
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/website")
+@owned
+def website_settings(db, owner, sid, **kwargs):
+    scope = kb_url.scope(owner, kb_url.get(db, owner, sid))
+    settings = kb_website.capabilities(scope, g.kb_config)
+    previous = db.execute(
+        """SELECT website FROM ai_kb_url_jobs WHERE owner_id=%s AND source_id=%s
+        AND source_revision=%s AND website IS NOT NULL AND inventory_id IS NULL
+        AND schedule_generation IS NULL AND state='succeeded'
+        ORDER BY created_at DESC,job_id DESC LIMIT 1""",
+        (owner, sid, scope.revision),
+    ).fetchone()
+    if previous:
+        saved = previous["website"]
+        if saved["policy"] == kb_website.fingerprint(settings):
+            settings["saved"] = {k: v for k, v in saved.items() if k != "policy"}
+    return settings
+
+
+def website_receipt(jid):
+    return {"job_id": jid, "status_url": f"/api/ai-agent/kb-url/jobs/{jid}"}, 202
+
+
+@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/discover")
+@owned(schema=kb_website.Discover)
+def website_discover(db, owner, sid, payload):
+    s = kb_url.scope(owner, kb_url.get(db, owner, sid))
+    return website_receipt(
+        kb_website.discover(db, s, payload, request.headers.get("Idempotency-Key", ""), g.kb_config)
+    )
+
+
+@ai_agent_bp.get("/kb-url/jobs/<uuid:jid>/inventory")
+@owned
+def website_inventory(db, owner, jid, cursor, limit):
+    kb_website.load(db, owner, jid, g.kb_config)
+    rows = db.execute(
+        """SELECT position,url,via,parent,depth,outcome,attempts FROM ai_kb_inventory
+        WHERE job_id=%s AND position>%s ORDER BY position LIMIT %s""",
+        (jid, cursor.int if cursor else 0, limit + 1),
+    ).fetchall()
+    token = (
+        base64.urlsafe_b64encode(UUID(int=rows[limit - 1]["position"]).bytes).decode()
+        if len(rows) > limit
+        else None
+    )
+    return {"items": rows[:limit], "next_cursor": token}
+
+
+@ai_agent_bp.get("/kb-url/jobs/<uuid:jid>/knowledge-pages")
+@owned
+def website_knowledge_pages(db, owner, jid, cursor, limit):
+    rows = kb_coverage.knowledge_pages(
+        db, owner, jid, g.kb_config, rag_options(), cursor.int if cursor else 0, limit
+    )
+    token = (
+        base64.urlsafe_b64encode(UUID(int=rows[limit - 1]["position"]).bytes).decode()
+        if len(rows) > limit
+        else None
+    )
+    return {"items": rows[:limit], "next_cursor": token}
+
+
+@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/selection")
+@owned(schema=kb_website.Selection)
+def website_preview(db, owner, jid, payload):
+    return kb_website.select(db, owner, jid, payload, g.kb_config)
+
+
+@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/confirm")
+@owned(schema=kb_website.Confirmation)
+def website_import(db, owner, jid, payload):
+    return website_receipt(
+        kb_website.select(
+            db, owner, jid, payload, g.kb_config, request.headers.get("Idempotency-Key", "")
+        )
+    )
+
+
+@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/control")
+@owned(schema=kb_website.Control)
+def website_control(db, owner, jid, payload):
+    return serialize(kb_website.control(db, owner, jid, payload.action, g.kb_config))
+
+
+@ai_agent_bp.get("/kb-url/policy")
+@ai_agent_bp.get("/kb-url/policy/audit")
+@owned
+def policy_list(db, owner, cursor, limit):
+    if current_app.config.get("AI_KB_POLICY") != "managed":
+        raise research_urls.Denied
+    reviewer = kb_policy.admin(current_app.config, g.ai_subject)
+    return collection(
+        kb_policy.listing(db, owner, reviewer, cursor, limit, request.path.endswith("/audit")),
+        limit,
+        "id",
+    )
+
+
+@ai_agent_bp.post("/kb-url/policy")
+@owned(schema=kb_policy.Proposal)
+def policy_request(db, owner, payload):
+    return kb_policy.change(
+        db, owner, False, current_app.config, payload, request.headers.get("Idempotency-Key", "")
+    )
+
+
+@ai_agent_bp.post("/kb-url/policy/<uuid:rid>")
+@owned(schema=kb_policy.Decision)
+def policy_decide(db, owner, payload, rid):
+    return kb_policy.change(
+        db,
+        owner,
+        kb_policy.admin(current_app.config, g.ai_subject),
+        current_app.config,
+        payload,
+        request.headers.get("Idempotency-Key", ""),
+        rid,
+    )
+
+
+@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/coverage")
+@owned
+def website_coverage(db, owner, sid, cursor, limit):
+    result = kb_coverage.report(db, owner, sid, rag_options(), g.kb_config)
+    items = [r for r in result["items"] if not cursor or r["position"] > cursor.int]
+    result["items"] = items[:limit]
+    result["next_cursor"] = (
+        base64.urlsafe_b64encode(UUID(int=items[limit - 1]["position"]).bytes).decode()
+        if len(items) > limit
+        else None
+    )
+    return result
+
+
+@ai_agent_bp.put("/kb-url/sources/<uuid:sid>/website-schedule")
+@owned(schema=kb_coverage.Schedule)
+def website_schedule(db, owner, sid, payload):
+    return kb_coverage.configure(db, owner, sid, payload, g.kb_config)
+
+
+@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/retire")
+@owned(schema=kb_coverage.Retirement)
+def website_retire(db, owner, sid, payload):
+    return website_receipt(
+        kb_coverage.retire(
+            db, owner, sid, payload, request.headers.get("Idempotency-Key", ""), g.kb_config
+        )
+    )

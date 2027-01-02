@@ -6,10 +6,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ..rag import ingest
-from . import chat, database, kb_url, research_urls
+from . import chat, database, kb_policy, kb_url, research_urls
 
 FIELDS = """job_id,source_id,state,stage,attempts,error_code,document_id,revision,
- chunk_count,created_at,updated_at,crawl,reads,charged_bytes,exclusions"""
+ chunk_count,created_at,updated_at,crawl,reads,charged_bytes,exclusions,
+snapshot,inventory_id,website IS NOT NULL AS website"""
 ACTIVE = "state IN ('queued','running')"
 CURRENT = "job_id=%s AND lease=%s AND state='running' AND lease_until>clock_timestamp()"
 
@@ -73,10 +74,50 @@ def history(db, owner, sid, cursor, limit):
 
 def detail(db, owner, jid):
     row = db.execute(
-        f"SELECT {FIELDS} FROM ai_kb_url_jobs WHERE owner_id=%s AND job_id=%s", (owner, jid)
+        f"""SELECT {FIELDS},
+        (SELECT jsonb_object_agg(outcome,n) FROM
+            (SELECT outcome,count(*) n FROM ai_kb_inventory WHERE job_id=j.job_id
+             GROUP BY outcome) counts) AS counts
+        FROM ai_kb_url_jobs j WHERE owner_id=%s AND job_id=%s""",
+        (owner, jid),
     ).fetchone()
     if not row:
         raise kb_url.Missing
+    if row["website"]:
+        row["actions"] = (
+            ["resume" if row["stage"] == "paused" else "pause", "cancel"]
+            if row["state"] in ("queued", "running")
+            else []
+        )
+        counts = row["counts"] or {}
+        running = int(row["state"] == "running" and bool(counts.get("pending")))
+        row["progress"] = {
+            "selected": sum(counts.values()) if row["inventory_id"] else 0,
+            "discovered": 0
+            if row["inventory_id"]
+            else sum(counts.values()) - counts.get("metadata", 0),
+            "running": running,
+            "pending": counts.get("pending", 0) - running,
+            "failed": sum(
+                counts.get(k, 0)
+                for k in (
+                    "failed",
+                    "invalid",
+                    "interrupted",
+                    "fetch_failed",
+                    "conflict",
+                    "timeout",
+                    "dns_failed",
+                    "tls_failed",
+                    "connection_failed",
+                )
+            ),
+            "skipped": counts.get("budget", 0),
+            "duplicate": counts.get("duplicate_content", 0),
+            "excluded": row["exclusions"].get("excluded", 0),
+        }
+    else:
+        row.pop("counts")
     if row["crawl"]:
         row["pages"] = db.execute(
             """SELECT url,depth,outcome FROM ai_kb_crawl
@@ -108,7 +149,8 @@ def claim(db):
         WHERE state='running' AND lease_until<=now() AND attempts>=3""")
     return db.execute("""WITH candidate AS (
         SELECT job_id FROM ai_kb_url_jobs WHERE attempts<3 AND
-        ((state='queued' AND due_at<=now()) OR (state='running' AND lease_until<=now()))
+        ((state='queued' AND stage!='paused' AND due_at<=now()) OR
+        (state='running' AND lease_until<=now()))
         ORDER BY due_at,job_id FOR UPDATE SKIP LOCKED LIMIT 1)
         UPDATE ai_kb_url_jobs j SET state='running',stage='checking',attempts=attempts+1,
         error_code=NULL,lease=gen_random_uuid(),lease_until=now()+interval '60 seconds',
@@ -168,10 +210,15 @@ class Job(kb_url.Acquisition):
 
 
 def execute(db, config, job):
+    config = kb_policy.effective(db, config)
     s = kb_url.scope(job["owner_id"], kb_url.get(db, job["owner_id"], job["source_id"]))
     if s.revision != job["source_revision"]:
         raise chat.Conflict
-    if job["crawl"]:
+    if job["website"]:
+        from .kb_website import Website
+
+        action = Website(s, config)
+    elif job["crawl"]:
         from .kb_crawl import Traversal
 
         action = Traversal(s, config, job["preview_id"], job["crawl"])

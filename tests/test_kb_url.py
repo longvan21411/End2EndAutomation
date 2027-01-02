@@ -20,6 +20,23 @@ from tests.test_ai_chat import ALICE, BOB
 ROOT = "https://docs.example.org/manual/"
 
 
+class PublisherTransport(unittest.TestCase):
+    def test_proxy_scope_and_errors(self):
+        proxy = "192.0.2.1:3128"
+        with patch.dict(os.environ, AI_URL_PROXY=proxy, AI_URL_PROXY_HOSTS="docs.example.org"):
+            with patch.object(subprocess, "run") as run:
+                run.return_value.returncode = 5
+                with self.assertRaises(research_urls.ResolutionError):
+                    research_urls.fetch(ROOT, "html")
+                self.assertEqual(run.call_args.kwargs["env"], {"AI_URL_PROXY": proxy})
+                with self.assertRaises(research_urls.ResolutionError):
+                    research_urls.fetch("https://other.docs.example.org/", "html")
+                self.assertEqual(run.call_args.kwargs["env"], {})
+            conn = research_urls.url_fetch.connection("docs.example.org")
+            self.assertEqual((conn.host, conn.port), ("192.0.2.1", 3128))
+            self.assertEqual(conn._tunnel_host, "docs.example.org")
+
+
 @unittest.skipUnless(os.getenv("RUN_AI_RAG") == "1", "use scripts/check-ai-rag.sh")
 class Storage(unittest.TestCase):
     def test_ownership_and_revision(self):
@@ -59,7 +76,10 @@ class Storage(unittest.TestCase):
 
 @unittest.skipUnless(os.getenv("RUN_AI_RAG") == "1", "use scripts/check-ai-rag.sh")
 class Sources(unittest.TestCase):
-    setUp = test_ai_chat.ChatTests.setUp
+    def setUp(self):
+        test_ai_chat.ChatTests.setUp(self)
+        self.enterContext(patch.dict(app.config, AI_KB_WEBSITE=""))
+
     path = BASE + "/kb-url/sources"
 
     def test_crud_without_network(self):
@@ -313,6 +333,560 @@ class Acquisition(unittest.TestCase):
         token = {"preview_id": preview.json["preview_id"], "expected_revision": 1}
         self.assertEqual(self.enqueue(token, uuid4().hex).status_code, 409)
         return self.enqueue({**body, **token}, uuid4().hex).json["status_url"]
+
+    def test_website_depth_and_expiry(self):
+        self.enterContext(patch.dict(app.config, AI_KB_WEBSITE="1"))
+        self.url += "/"
+        self.path = self.create(self.url)
+        headers = {**ALICE, "Idempotency-Key": uuid4().hex}
+        body = {"expected_revision": 1, "authorize": True, "directory": self.url, "max_depth": 3}
+        job = self.client.post(self.path + "/discover", headers=headers, json=body).json[
+            "status_url"
+        ]
+        self.fetch.return_value = b'<a href="next/">forward</a><a href="../">back</a>'
+        for _ in range(4):
+            self.assertTrue(self.work())
+        self.assertEqual(
+            [a.args[0] for a in self.fetch.call_args_list],
+            [self.url + "next/" * n for n in range(4)],
+        )
+        result = self.client.get(job, headers=ALICE).json
+        self.assertEqual(result["stage"], "partial")
+        self.assertEqual(result["exclusions"]["depth_limit"], 1)
+        rows = self.client.get(job + "/inventory", headers=ALICE).json["items"]
+        selection = {"positions": [rows[-1]["position"]]}
+        token = self.client.post(job + "/selection", headers=ALICE, json=selection).json["token"]
+        with database.connect(app.config["AI_DATABASE"]) as db:
+            scripts = Path(__file__).resolve().parents[1] / "scripts"
+            db.execute((scripts / "kb-url-quiesce.sql").read_text())
+        headers["Idempotency-Key"] = uuid4().hex
+        self.assertEqual(
+            self.client.post(
+                job + "/confirm", headers=headers, json={**selection, "token": token}
+            ).status_code,
+            409,
+        )
+        self.assertFalse(self.work())
+        self.assertEqual(self.fetch.call_count, 4)
+
+    def test_policy_decisions(self):
+        self.enterContext(
+            patch.dict(app.config, AI_KB_POLICY="managed", AI_KB_POLICY_ADMINS="bob,alice")
+        )
+        path = BASE + "/kb-url/policy"
+
+        created = []
+        with database.connect(app.config["AI_DATABASE"]) as db:
+            self.assertEqual(
+                db.execute("SELECT generation FROM ai_kb_policy_generation").fetchone()[
+                    "generation"
+                ],
+                0,
+            )
+
+        def cleanup():
+            with database.connect(app.config["AI_DATABASE"]) as db, db.transaction():
+                db.execute(
+                    "DELETE FROM ai_kb_rule_events WHERE rule_id=ANY(%s::uuid[])", (created,)
+                )
+                db.execute("DELETE FROM ai_kb_rules WHERE id=ANY(%s::uuid[])", (created,))
+                db.execute("""UPDATE ai_kb_policy_generation SET generation=0
+                    WHERE NOT EXISTS(SELECT FROM ai_kb_rules)""")
+
+        self.addCleanup(cleanup)
+
+        def post(endpoint, actor, body, key=None):
+            return self.client.post(
+                endpoint, headers={**actor, "Idempotency-Key": key or uuid4().hex}, json=body
+            )
+
+        proposal = {"kind": "directory", "url": ROOT, "reason": "Fixture"}
+        self.assertEqual(post(path, ALICE, {**proposal, "url": ROOT + "?key=x"}).status_code, 403)
+        req = post(path, ALICE, proposal)
+        self.assertEqual(req.status_code, 200, req.text)
+        created.append(req.json["id"])
+        rule = path + "/" + req.json["id"]
+        decision = {"action": "approve", "expected_revision": 1, "reason": "Test"}
+        self.assertEqual(post(rule, ALICE, decision).status_code, 403)
+        key = uuid4().hex
+        for _ in range(2):
+            approved = post(rule, BOB, decision, key)
+            self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual(post(rule, BOB, decision).status_code, 409)
+        second = post(path, ALICE, {**proposal, "url": ROOT + "docs/"})
+        created.append(second.json["id"])
+        self.assertEqual(post(path + "/" + second.json["id"], BOB, decision).status_code, 409)
+        self.fetch.assert_not_called()
+        self.assertEqual(self.confirm(self.preview()).json["state"], "succeeded")
+        receipt = self.enqueue(self.preview(), uuid4().hex).json
+
+        def revoke(*_):
+            r = post(rule, BOB, {**decision, "action": "disable", "expected_revision": 2})
+            self.assertEqual(r.status_code, 200, r.text)
+            return self.content
+
+        self.fetch.side_effect = revoke
+        self.work()
+        self.assertEqual(
+            self.client.get(receipt["status_url"], headers=ALICE).json["stage"], "policy_changed"
+        )
+        self.assertFalse(self.client.get(self.path, headers=ALICE).json["allowed"])
+        self.assertEqual(
+            self.client.get(self.path, headers=ALICE).json["document"]["status"], "unavailable"
+        )
+        with patch.dict(app.config, AI_KB_POLICY=""):
+            self.assertFalse(self.client.get(self.path, headers=ALICE).json["allowed"])
+        audit = self.client.get(path + "/audit", headers=BOB)
+        self.assertEqual(len(audit.json["items"]), 4)
+        with patch.dict(app.config, AI_KB_POLICY_ADMINS=""):
+            self.assertEqual(self.client.get(path + "/audit", headers=BOB).status_code, 403)
+            self.assertEqual(
+                post(
+                    rule, BOB, {**decision, "action": "enable", "expected_revision": 3}
+                ).status_code,
+                403,
+            )
+        self.assertEqual(self.fetch.call_count, 4)
+
+        with patch(
+            "services.ai_agent.storage.kb_policy.effective", side_effect=psycopg.OperationalError
+        ):
+            self.assertEqual(self.client.get(self.path, headers=ALICE).status_code, 503)
+        self.assertEqual(
+            post(rule, BOB, {**decision, "action": "enable", "expected_revision": 3}).status_code,
+            200,
+        )
+        from langchain_core.messages import AIMessage
+
+        session = self.client.post(BASE + "/sessions", headers=ALICE, json={}).json["session_id"]
+
+        def revoke_answer(*args, **kwargs):
+            from services.ai_agent.storage import kb_policy
+
+            with database.connect(app.config["AI_DATABASE"]) as db:
+                kb_policy.change(
+                    db,
+                    chat.principal(db, "bob"),
+                    True,
+                    app.config,
+                    kb_policy.Decision(action="disable", expected_revision=4, reason="fixture"),
+                    uuid4().hex,
+                    req.json["id"],
+                )
+            return AIMessage(
+                content="Juniper safety manual [1].", usage_metadata=test_ai_chat.USAGE
+            )
+
+        self.factory.return_value.invoke.side_effect = revoke_answer
+        response = self.client.post(
+            BASE + "/chat",
+            headers=ALICE,
+            json={"session_id": session, "message": "Juniper safety manual", "use_documents": True},
+        )
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertNotIn("Juniper", response.text)
+
+    def test_website_review_schedule(self):
+        from services.ai_agent import sync_research
+
+        self.url = "https://manual.example.net/manual/"
+        self.enterContext(
+            patch.dict(
+                app.config,
+                AI_KB_WEBSITE="1",
+                AI_KB_SYNC_INTERVALS="60",
+                AI_RESEARCH_URL_ROOTS=self.url,
+            )
+        )
+        self.path = self.create(self.url)
+        headers = {**ALICE, "Idempotency-Key": uuid4().hex}
+        self.fetch.return_value = b"<p>index</p>"
+        body = {"directory": self.url, "authorize": True, "expected_revision": 1, "max_pages": 2}
+        job = self.client.post(self.path + "/discover", headers=headers, json=body).json["job_id"]
+        self.work()
+        schedule = {"inventory_id": job, "generation": 0, "enabled": True, "interval_minutes": 60}
+        self.assertEqual(
+            self.client.put(
+                self.path + "/website-schedule", headers=ALICE, json=schedule
+            ).status_code,
+            200,
+        )
+
+        def run():
+            with database.connect(app.config["AI_DATABASE"]) as db:
+                db.execute(
+                    "UPDATE ai_kb_website_sync SET next_due=now() WHERE source_id=%s",
+                    (self.path.split("/")[-1],),
+                )
+            self.assertEqual(sync_research.run_due(app)["website_queued"], 1)
+            self.assertTrue(self.work())
+            self.assertTrue(self.work())
+            self.assertFalse(self.work())
+            return self.client.get(self.path + "/coverage", headers=ALICE).json
+
+        self.fetch.side_effect = lambda u, k: (
+            b'<a href="new">new</a>' if u == self.url else b"<p>manual</p>"
+        )
+        ready = run()
+        self.assertEqual((ready["eligible"], ready["searchable"]), (2, 0))
+        self.fetch.return_value = b'<a href="foo">foo</a><a href="bar">bar</a>'
+        self.fetch.side_effect = None
+        partial = run()
+        self.assertEqual(partial["latest"], "partial")
+        self.assertEqual(partial["inventory_id"], ready["inventory_id"])
+        self.assertFalse(partial["absent"])
+        self.assertFalse(self.client.get(self.path + "/pages", headers=ALICE).json["items"])
+        self.client.delete(self.path, headers={**ALICE, "If-Match": '"1"'})
+        self.assertFalse(self.work())
+
+    def test_website_sync(self):
+        from services.ai_agent.storage import kb_coverage
+
+        xml = ROOT + "sitemap.xml"
+        self.enterContext(
+            patch.dict(
+                app.config, AI_KB_WEBSITE="1", AI_KB_INDEX_URLS=xml, AI_KB_SYNC_INTERVALS="60"
+            )
+        )
+        self.url += "/"
+        self.path = self.create(self.url)
+        pages = [self.url + str(i) for i in range(10)]
+        data = {u: f"<h1>Catalog fixture {u}</h1>".encode() for u in pages}
+
+        def fetch(url, kind):
+            if url == xml:
+                return (
+                    "<urlset>" + "".join(f"<url><loc>{u}</loc></url>" for u in pages) + "</urlset>"
+                ).encode()
+            return data[url]
+
+        self.fetch.side_effect = fetch
+
+        def post(path, body):
+            r = self.client.post(path, headers={**ALICE, "Idempotency-Key": uuid4().hex}, json=body)
+            self.assertIn(r.status_code, (202, 200), r.text)
+            return r.json
+
+        spec = {
+            "directory": self.url,
+            "authorize": True,
+            "expected_revision": 1,
+            "method": "sitemap",
+            "indexes": [xml],
+            "max_pages": 10,
+        }
+        job = post(self.path + "/discover", spec)["status_url"]
+        self.work()
+        ids = [
+            p["position"]
+            for p in self.client.get(job + "/inventory", headers=ALICE).json["items"]
+            if p["outcome"] == "eligible"
+        ][:8]
+        preview = post(job + "/selection", {"positions": ids})
+        post(job + "/confirm", {"positions": ids, "token": preview["token"]})
+        for _ in ids:
+            self.assertTrue(self.work())
+
+        def coverage():
+            r = self.client.get(self.path + "/coverage", headers=ALICE)
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json
+
+        status = coverage()
+        self.assertEqual((status["searchable"], status["eligible"], status["percent"]), (8, 10, 80))
+        self.assertEqual(self.client.get(self.path + "/coverage", headers=BOB).status_code, 404)
+        schedule = {
+            "generation": 0,
+            "enabled": True,
+            "interval_minutes": 60,
+            "inventory_id": status["inventory_id"],
+            "add_pages": True,
+            "replace_pages": True,
+        }
+
+        def configure():
+            r = self.client.put(self.path + "/website-schedule", headers=ALICE, json=schedule)
+            self.assertEqual(r.status_code, 200, r.text)
+
+        configure()
+
+        def due():
+            with database.connect(app.config["AI_DATABASE"]) as db:
+                db.execute(
+                    "UPDATE ai_kb_website_sync SET next_due=now() WHERE source_id=%s",
+                    (self.path.split("/")[-1],),
+                )
+                self.assertTrue(kb_coverage.dispatch(db, app.config, {"alice"}))
+                self.assertFalse(kb_coverage.dispatch(db, app.config, {"alice"}))
+
+        pages.pop(1)
+        pages.append(self.url + "techdocs")
+        data[pages[0]] = b"<p>Revised quartz catalog</p>"
+        data[pages[-1]] = b"<p>Amber Techdocs guide</p>"
+        due()
+        for _ in range(13):
+            self.assertTrue(self.work())
+        self.assertFalse(self.work())
+        updated = coverage()
+        self.assertEqual(updated["searchable"], 8, updated)
+        self.assertEqual(updated["items"][0]["revision"], 2)
+        self.assertEqual(updated["items"][-1]["revision"], 1)
+        self.assertEqual(len(self.client.get(self.path + "/pages", headers=ALICE).json["items"]), 9)
+        (missing,) = updated["absent"]
+        self.assertEqual(missing["access_state"], "ready")
+        retirement = {
+            "inventory_id": updated["inventory_id"],
+            "page_id": missing["page_id"],
+            "expected_revision": missing["revision"],
+        }
+        post(self.path + "/retire", retirement)
+        self.work()
+        self.assertEqual(coverage()["absent"][0]["access_state"], "ready")
+        self.fetch.side_effect = research_urls.Removed
+        post(self.path + "/retire", retirement)
+        self.work()
+        self.assertEqual(coverage()["absent"][0]["access_state"], "withdrawn")
+        self.fetch.side_effect = fetch
+        due()
+        self.work()
+        schedule.update(enabled=False, generation=1)
+        configure()
+        self.assertFalse(self.work())
+        self.assertEqual(coverage()["inventory_id"], updated["inventory_id"])
+
+    def test_website_indexes(self):
+        origin = "https://guides.example.net/"
+        self.url = origin + "manual/"
+        llms, xml, bad = [origin + name for name in ("llms.txt", "sitemap.xml", "bad.xml")]
+        self.enterContext(
+            patch.dict(
+                app.config,
+                AI_KB_WEBSITE="1",
+                AI_RESEARCH_URL_ROOTS=self.url,
+                AI_KB_INDEX_URLS=",".join([llms, xml, bad]),
+            )
+        )
+        self.path = self.create(self.url + "intro")
+        pages = [self.url + str(i) for i in range(14)]
+        data = {
+            llms: b"[Intro](/manual/0) [Denied](/private/)",
+            xml: (
+                "<urlset>" + "".join(f"<url><loc>{url}</loc></url>" for url in pages) + "</urlset>"
+            ).encode(),
+            bad: b'<!DOCTYPE x [<!ENTITY x SYSTEM "file:///denied">]><urlset>&x;</urlset>',
+        }
+        self.fetch.side_effect = lambda u, k: data[u]
+        headers = {**ALICE, "Idempotency-Key": uuid4().hex}
+        body = {
+            "expected_revision": 1,
+            "authorize": True,
+            "directory": self.url,
+            "indexes": [llms, xml, bad],
+            "max_pages": 12,
+        }
+        self.assertEqual(
+            self.client.post(
+                self.path + "/discover",
+                headers=headers,
+                json={**body, "indexes": [origin + "other.xml"]},
+            ).status_code,
+            403,
+        )
+        job = self.client.post(self.path + "/discover", headers=headers, json=body).json[
+            "status_url"
+        ]
+        with database.connect(app.config["AI_DATABASE"]) as db:
+            stale = kb_jobs.claim(db)
+            db.execute(
+                "UPDATE ai_kb_url_jobs SET lease_until=now() WHERE job_id=%s", (stale["job_id"],)
+            )
+            with self.assertRaises(chat.Conflict), app.app_context():
+                kb_jobs.execute(db, app.config, stale)
+        self.fetch.assert_not_called()
+        for _ in range(3):
+            self.assertTrue(self.work())
+        self.assertEqual([a.args[0] for a in self.fetch.call_args_list], [llms, xml, bad])
+        self.assertEqual(self.client.get(job, headers=ALICE).json["exclusions"]["invalid"], 1)
+        self.client.post(job + "/cancel", headers=ALICE)
+        headers["Idempotency-Key"] = uuid4().hex
+        body.update(method="sitemap", indexes=[xml])
+        job = self.client.post(self.path + "/discover", headers=headers, json=body).json[
+            "status_url"
+        ]
+        self.work()
+        result = self.client.get(job, headers=ALICE).json
+        self.assertEqual(result["stage"], "partial")
+        self.assertEqual(result["counts"]["eligible"], 12)
+        self.assertEqual(result["charged_bytes"], len(data[xml]))
+        self.assertEqual(result["reads"], 1)
+        self.assertEqual(self.fetch.call_count, 4)
+        first = self.client.get(job + "/inventory?limit=5", headers=ALICE).json
+        second = self.client.get(
+            job + "/inventory?cursor=" + first["next_cursor"], headers=ALICE
+        ).json
+        self.assertEqual([r["url"] for r in first["items"] + second["items"]], [xml] + pages[:12])
+
+    def test_automatic_entry_page(self):
+        self.enterContext(patch.dict(app.config, AI_KB_WEBSITE="1", AI_KB_SLASH_ROOTS=ROOT))
+        seed = self.url + "/"
+        path = self.create(seed)
+
+        def start():
+            return self.client.post(
+                path + "/discover",
+                headers={**ALICE, "Idempotency-Key": uuid4().hex},
+                json={"expected_revision": 1, "authorize": True, "directory": seed},
+            ).json["status_url"]
+
+        job = start()
+        self.fetch.side_effect = [
+            b'<meta http-equiv="Refresh" content="0; URL=landing">'
+            b'<link rel="canonical" href="landing/"><script>location="evil"</script>',
+            b'<link rel="next" href="../guide"><a href="https://outside.example/">out</a>',
+            b'<a href="../landing/">back</a>',
+        ]
+        for _ in range(3):
+            self.assertTrue(self.work())
+        self.assertEqual(
+            [call.args[0] for call in self.fetch.call_args_list],
+            [seed, seed + "landing/", seed + "guide/"],
+        )
+        result = self.client.get(job, headers=ALICE).json
+        self.assertEqual(result["counts"], {"redirect": 1, "eligible": 2})
+        self.assertEqual(result["stage"], "ready")
+        self.fetch.reset_mock()
+        job = start()
+        self.fetch.side_effect = [b'<meta http-equiv="refresh" content="0;url=../outside/">']
+        self.assertTrue(self.work())
+        self.fetch.assert_called_once_with(seed, "html")
+        result = self.client.get(job, headers=ALICE).json
+        self.assertEqual(result["stage"], "partial")
+        self.assertEqual(result["exclusions"]["no_eligible_pages"], 1)
+
+    def test_partial_knowledge_pages(self):
+        self.enterContext(patch.dict(app.config, AI_KB_WEBSITE="1", AI_KB_SLASH_ROOTS=ROOT))
+        seed = ROOT + "landing/"
+        path = self.create(seed)
+        body = {"expected_revision": 1, "authorize": True, "directory": ROOT, "max_pages": 2}
+        job = self.client.post(
+            path + "/discover", headers={**ALICE, "Idempotency-Key": uuid4().hex}, json=body
+        ).json["status_url"]
+        self.fetch.side_effect = [
+            b'<title>Home &amp; Docs</title><a href="../landing">same</a>'
+            b'<a href="../guide">guide</a><a href="../other">other</a>',
+            b"<title>Guide</title><h1>Guide</h1>",
+        ]
+        self.assertTrue(self.work())
+        self.assertTrue(self.work())
+        self.assertEqual(self.client.get(job, headers=ALICE).json["stage"], "partial")
+        path = job + "/knowledge-pages"
+        self.assertEqual(self.client.get(path, headers=BOB).status_code, 404)
+        first = self.client.get(path + "?limit=1", headers=ALICE).json
+        self.assertEqual(first["items"][0]["title"], "Home & Docs")
+        self.assertFalse(first["items"][0]["saved"])
+        second = self.client.get(path, headers=ALICE, query_string={"cursor": first["next_cursor"]})
+        self.assertEqual(second.json["items"][0]["url"], ROOT + "guide/")
+
+    def test_website(self):
+        self.enterContext(patch.dict(app.config, AI_KB_WEBSITE="1"))
+        self.url += "/docs/"
+        seed = self.url + "landing-page/doc-landing-page/"
+        self.path = self.create(seed)
+        body = {
+            "expected_revision": 1,
+            "authorize": True,
+            "directory": self.url,
+            "exclude": [self.url + "next/"],
+            "max_pages": 16,
+        }
+        headers = {**ALICE, "Idempotency-Key": uuid4().hex}
+
+        def post(path, data):
+            r = self.client.post(path, headers=headers, json=data)
+            self.assertIn(r.status_code, (200, 202), r.text)
+            return r.json
+
+        self.assertEqual(
+            self.client.post(
+                self.path + "/discover", headers=headers, json={**body, "max_pages": 1501}
+            ).status_code,
+            400,
+        )
+        job = post(self.path + "/discover", body)["status_url"]
+        self.assertEqual(self.client.get(job + "/inventory", headers=BOB).status_code, 404)
+        children = ["catalog", "templates", "techdocs"] + [str(i) for i in range(9)]
+        links = children + ["next/", "catalog", "../blog/"]
+        root = "".join(f'<a href="../../{u}">x</a>' for u in links).encode()
+        self.fetch.side_effect = lambda u, k: root if u == seed else f"<h1>Osprey {u}</h1>".encode()
+        self.assertTrue(self.work())
+        status = (Path(__file__).resolve().parents[1] / "scripts/kb-url-status.sql").read_text()
+        with database.connect(app.config["AI_DATABASE"]) as db, db.transaction():
+            db.execute(
+                "UPDATE ai_kb_url_jobs SET due_at=now()-interval '90 seconds' WHERE job_id=%s",
+                (job.rsplit("/", 1)[1],),
+            )
+            backlog = db.execute(status).fetchone()
+            self.assertEqual(backlog["website_jobs"], 1)
+            self.assertEqual(backlog["lag_seconds"], 90)
+        post(job + "/control", {"action": "pause"})
+        with database.connect(app.config["AI_DATABASE"]) as db:
+            paused = db.execute(status).fetchone()
+            self.assertEqual((paused["paused"], paused["lag_seconds"]), (1, 0))
+        self.assertFalse(self.work())
+        post(job + "/control", {"action": "resume"})
+        for _ in children:
+            self.assertTrue(self.work())
+        result = self.client.get(job, headers=ALICE).json
+        self.assertEqual(result["counts"], {"eligible": 13}, result)
+        saved = self.client.get(self.path + "/website", headers=ALICE).json["saved"]
+        self.assertNotIn("policy", saved)
+        for field, value in body.items():
+            self.assertEqual(saved[field], value)
+        self.assertEqual(
+            [a.args[0] for a in self.fetch.call_args_list],
+            [seed] + [self.url + c for c in children],
+        )
+        self.assertEqual(
+            result["charged_bytes"],
+            len(root) + sum(len(self.fetch.side_effect(self.url + c, "html")) for c in children),
+        )
+        self.assertFalse(self.client.get(self.path + "/pages", headers=ALICE).json["items"])
+        rows = self.client.get(job + "/inventory", headers=ALICE).json["items"]
+        ids = [r["position"] for r in rows[1:3]]
+        selection = post(job + "/selection", {"positions": ids})
+        headers["Idempotency-Key"] = uuid4().hex
+        confirm = {"positions": ids, "token": selection["token"]}
+        self.assertEqual(
+            self.client.post(
+                job + "/confirm", headers=headers, json={**confirm, "positions": ids[:1]}
+            ).status_code,
+            409,
+        )
+        path = post(job + "/confirm", confirm)["status_url"]
+        self.assertTrue(self.work())
+        post(path + "/control", {"action": "pause"})
+        self.assertFalse(self.work())
+        post(path + "/control", {"action": "resume"})
+        self.assertTrue(self.work())
+        self.assertEqual(post(job + "/confirm", confirm)["status_url"], path)
+        done = self.client.get(path, headers=ALICE).json
+        self.assertEqual(done["counts"], {"imported": 2}, done)
+        pages = self.client.get(job + "/knowledge-pages", headers=ALICE).json["items"]
+        self.assertEqual(sum(p["searchable"] for p in pages), 2)
+        self.assertIn("Osprey", pages[1]["preview"])
+        self.assertEqual(pages[1]["indexing"], "imported")
+        self.assertNotIn("preview", pages[0])
+        self.assertEqual(len(self.client.get(self.path + "/pages", headers=ALICE).json["items"]), 2)
+        hits = self.client.post(
+            BASE + "/search", headers=ALICE, json={"query": "Osprey catalog", "top_k": 5}
+        ).json
+        self.assertIn(self.url + "catalog", [m["citation"]["source"] for m in hits["matches"]])
+        headers["Idempotency-Key"] = uuid4().hex
+        again = post(self.path + "/discover", body)["status_url"]
+        self.work()
+        self.client.post(again + "/cancel", headers=ALICE)
+        self.assertFalse(self.work())
+        self.assertEqual(self.client.get(again, headers=ALICE).json["counts"]["eligible"], 1)
 
     def test_crawl(self):
         self.url += "/"

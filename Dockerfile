@@ -29,15 +29,14 @@ WORKDIR /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/home/appuser/.local/bin:$PATH" \
     PORT=5000
 
 # Create non-root user for security compliance
 RUN groupadd -g 10001 appgroup && \
     useradd -u 10001 -g appgroup -s /bin/bash -m appuser
 
-# Copy installed python packages from builder
-COPY --from=builder /root/.local /home/appuser/.local
+# Isolated parser processes ignore user site-packages. Keep dependencies root-owned.
+COPY --from=builder /root/.local/ /usr/local/
 
 # Copy application source code
 COPY --chown=appuser:appgroup app.py gunicorn.conf.py ./
@@ -51,6 +50,7 @@ COPY --chown=appuser:appgroup bmf-ai-agents/mcp_demo/server.py ./bmf-ai-agents/m
 RUN install -d -o appuser -g appgroup -m 0700 /app/.ai-originals /home/appuser/.cache/chroma
 
 USER appuser
+RUN python -I -c "import defusedxml.ElementTree, pypdf.errors"
 
 EXPOSE 5000
 

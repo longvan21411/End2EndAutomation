@@ -1,6 +1,7 @@
-"""One anonymous HTTPS request in a time-limited worker. No proxy or redirects."""
+"""One anonymous HTTPS request. No ambient proxies or redirects."""
 
 import ipaddress
+import os
 import socket
 import ssl
 import sys
@@ -9,6 +10,7 @@ from urllib.parse import urlsplit
 
 LIMIT = 2 * 1024 * 1024
 TYPES = {
+    "sitemap": {"application/xml", "text/xml"},
     "txt": {"text/plain"},
     "md": {"text/markdown", "text/plain", "text/x-markdown"},
     "json": {"application/json"},
@@ -17,6 +19,10 @@ TYPES = {
     "xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
     "html": {"text/html"},
 }
+
+
+class PublisherRemoval(PermissionError):
+    pass
 
 
 class PublicHTTPS(HTTPSConnection):
@@ -36,13 +42,29 @@ class PublicHTTPS(HTTPSConnection):
             self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
 
 
+def connection(host):
+    proxy = os.getenv("AI_URL_PROXY")
+    if not proxy:
+        return PublicHTTPS(host, timeout=5)
+    # Only operator-selected hosts reach this path. The proxy resolves the
+    # publisher and enforces public-only egress. TLS still verifies the publisher.
+    address, port = proxy.rsplit(":", 1)
+    if not 1 <= int(port) <= 65535:
+        raise ValueError
+    conn = HTTPSConnection(str(ipaddress.ip_address(address)), int(port), timeout=5)
+    conn.set_tunnel(host, 443)
+    return conn
+
+
 def fetch(url, kind):
     parts = urlsplit(url)
-    conn = PublicHTTPS(parts.hostname, timeout=5)
+    conn = connection(parts.hostname)
     try:
         conn.request("GET", parts.path, headers={"Accept-Encoding": "identity"})
         with conn.getresponse() as response:
-            if response.status in (401, 403, 404, 410):
+            if response.status in (404, 410):
+                raise PublisherRemoval
+            if response.status in (401, 403):
                 raise PermissionError
             if (
                 response.status != 200
@@ -64,7 +86,17 @@ def fetch(url, kind):
 if __name__ == "__main__":
     try:
         sys.stdout.buffer.write(fetch(sys.stdin.readline().strip(), sys.argv[1]))
+    except PublisherRemoval:
+        sys.exit(4)
     except PermissionError:
         sys.exit(3)
-    except (ValueError, OSError, HTTPException):
+    except socket.gaierror:
+        sys.exit(5)
+    except ssl.SSLError:
+        sys.exit(6)
+    except TimeoutError:
+        sys.exit(7)
+    except OSError:
+        sys.exit(8)
+    except (ValueError, HTTPException):
         sys.exit(2)

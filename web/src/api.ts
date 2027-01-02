@@ -232,3 +232,45 @@ export function errorText(error: unknown) {
         ? error.message
         : "Connection interrupted. Refresh to check the latest changes.";
 }
+
+export type WebsiteCapabilities = {
+    saved?: {
+        directory: string;
+        include: string[];
+        exclude: string[];
+        method: string;
+        expected_revision: number;
+    } & Record<
+        "max_pages" | "max_depth" | "max_bytes" | "seconds" | "interval",
+        number
+    >;
+    root: string;
+    indexes: string[];
+    methods: ("auto" | "links" | "llms" | "sitemap")[];
+    limits: Record<
+        "max_pages" | "max_depth" | "max_bytes" | "seconds" | "interval",
+        number
+    >;
+};
+export type WebsitePage = {
+    position: number;
+    via: string;
+    parent?: string;
+    depth: number;
+    url: string;
+    outcome: string;
+    attempts: number;
+};
+export type WebsiteInventory = {
+    items: WebsitePage[];
+    next_cursor: string | null;
+};
+export type WebsiteJob = {
+    website: boolean;
+    snapshot: number;
+    inventory_id?: string;
+    actions?: ("pause" | "resume" | "cancel")[];
+    counts?: Record<string, number>;
+    progress?: Record<string, number>;
+    error_code?: string;
+};

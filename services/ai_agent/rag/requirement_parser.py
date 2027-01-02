@@ -468,16 +468,51 @@ class PageLinks(HTMLParser):
     def __init__(self):
         super().__init__()
         self.links = []
+        self.title = ""
+        self.in_title = False
+        self.refresh = None
+        self.navigation = []
         self.limited = False
         self.restricted = False
 
+    def handle_data(self, data):
+        if self.in_title:
+            self.title = (self.title + data)[:240]
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+
     def handle_starttag(self, tag, attrs):
+        if tag == "title":
+            self.in_title = True
         values = dict(attrs)
         if tag == "meta" and (values.get("name") or "").lower() == "robots":
             tokens = (values.get("content") or "").lower().replace(",", " ").split()
             self.restricted |= bool(set(tokens) & {"nofollow", "none", "noindex"})
         if "nofollow" in (values.get("rel") or "").lower().split():
             return
+        if tag == "meta" and (values.get("http-equiv") or "").strip().lower() == "refresh":
+            match = re.fullmatch(
+                r"""\s*0(?:\.0+)?\s*;\s*url\s*=\s*(["']?)([^"'\s]{1,1024})\1\s*""",
+                values.get("content") or "",
+                re.I,
+            )
+            if match and self.refresh is None:
+                self.refresh = match[2]
+        if tag == "link" and set((values.get("rel") or "").lower().split()) & {
+            "canonical",
+            "next",
+            "prev",
+            "contents",
+            "up",
+        }:
+            href = values.get("href")
+            if href and len(href) <= 1024:
+                if len(self.navigation) < 32:
+                    self.navigation.append(href)
+                else:
+                    self.limited = True
         if tag != "a":
             return
         href = dict(attrs).get("href")
@@ -490,12 +525,29 @@ class PageLinks(HTMLParser):
 
 def parse(kind, data):
     out = Manifest()
+    if kind in ("llms", "sitemap"):
+        if kind == "llms":
+            links = re.findall(r"\[[^\]\n]{1,300}\]\(([^\s()]{1,1024})\)", data.decode("utf-8-sig"))
+            nested = False
+        else:
+            from defusedxml.ElementTree import fromstring
+
+            root = fromstring(data, forbid_dtd=True)
+            tag = root.tag.split("}")[-1]
+            require(tag in ("urlset", "sitemapindex"))
+            nested = tag == "sitemapindex"
+            links = [node.text.strip() for node in root.findall("./*/{*}loc") if node.text]
+        require(links)
+        return {"links": links[:2000], "limited": len(links) > 2000, "nested": nested}
     if kind == "links":
         parser = PageLinks()
         parser.feed(data.decode("utf-8-sig"))
         parser.close()
         return {
             "links": [] if parser.restricted else parser.links,
+            "refresh": None if parser.restricted else parser.refresh,
+            "navigation": [] if parser.restricted else parser.navigation,
+            "title": " ".join(parser.title.replace("\x00", "").split()),
             "limited": parser.limited,
             "restricted": parser.restricted,
         }

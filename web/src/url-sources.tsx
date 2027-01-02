@@ -1,10 +1,21 @@
+import { UrlPolicy } from "./url-policy";
 import { useEffect, useRef, useState } from "react";
-import type { Api } from "./api";
-import { CalendarClock, Library, Network, Save } from "lucide-react";
+import { WebsiteWorkspace } from "./website-workspace";
+import type { Api, WebsiteCapabilities, WebsiteJob } from "./api";
+import {
+    CalendarClock,
+    Library,
+    Network,
+    Save,
+    FileSearch,
+    History,
+    RefreshCw,
+    ArrowRight,
+} from "lucide-react";
 import { ResearchCollections } from "./research-collections";
 
 type Crawl = { mode: "crawl"; max_depth: number; max_pages: number };
-type ImportJob = {
+export type ImportJob = Partial<WebsiteJob> & {
     crawl?: Crawl;
     pages?: { url: string; outcome: string; depth: number }[];
     reads: number;
@@ -19,6 +30,7 @@ type ImportJob = {
     revision?: number;
     chunk_count?: number;
     created_at: string;
+    updated_at: string;
     events?: { stage: string; attempt: number }[];
 };
 type Provider = "url" | "confluence" | "sharepoint";
@@ -37,7 +49,8 @@ type Schedule = {
         repin: boolean;
     }[];
 };
-type Source = {
+export type Source = {
+    website_enabled?: boolean;
     provider: Provider;
     active_job?: string;
     document?: { status: string; revision: number; chunk_count: number };
@@ -66,6 +79,122 @@ type Revision = {
 };
 const root = "/kb-url/sources";
 
+const sourceTools = [
+    {
+        id: "preview",
+        label: "Preview & import",
+        icon: FileSearch,
+        eligible: (r: Source) => r.allowed,
+        empty: "No approved sources.",
+    },
+    {
+        id: "crawl",
+        label: "Website crawl",
+        icon: Network,
+        eligible: (r: Source) => r.allowed && r.provider === "url",
+        empty: "No approved public HTTPS sources.",
+    },
+    {
+        id: "refresh",
+        label: "Manual refresh",
+        icon: RefreshCw,
+        eligible: (r: Source) => r.allowed,
+        empty: "No approved sources.",
+    },
+    {
+        id: "history",
+        label: "Import history",
+        icon: History,
+        eligible: () => true,
+        empty: "No sources with history available.",
+    },
+    {
+        id: "schedule",
+        label: "Refresh schedule",
+        icon: CalendarClock,
+        eligible: (r: Source) => !!r.document,
+        empty: "No imported sources.",
+    },
+    {
+        id: "library",
+        label: "Collections",
+        icon: Library,
+        eligible: (r: Source) => r.allowed && r.document?.status === "ready",
+        empty: "No indexed sources with access.",
+    },
+] as const;
+
+function SourceTools({
+    rows,
+    busy,
+    editing,
+    watching,
+}: {
+    rows: Source[];
+    busy: boolean;
+    editing: boolean;
+    watching: boolean;
+}) {
+    const [selected, setSelected] = useState<(typeof sourceTools)[number]>();
+    const matches = selected && rows.filter(selected.eligible);
+    return (
+        <section aria-label="Source tools">
+            <h3>Source tools</h3>
+            <div className="kb-tools">
+                {sourceTools.map((tool) => (
+                    <button
+                        key={tool.id}
+                        type="button"
+                        aria-expanded={selected === tool}
+                        aria-controls="kb-tool-sources"
+                        onClick={() =>
+                            setSelected(selected === tool ? undefined : tool)
+                        }
+                    >
+                        <tool.icon size={17} aria-hidden />
+                        {tool.label}
+                        <span>{rows.filter(tool.eligible).length}</span>
+                    </button>
+                ))}
+            </div>
+            <div id="kb-tool-sources" hidden={!selected}>
+                {selected &&
+                    matches &&
+                    (matches.length ? (
+                        matches.map((row) => (
+                            <button
+                                key={row.id}
+                                type="button"
+                                disabled={
+                                    busy ||
+                                    (selected.id !== "history" &&
+                                        (watching ||
+                                            (editing &&
+                                                selected.id !== "library")))
+                                }
+                                onClick={() => {
+                                    const control = document.getElementById(
+                                        "kb-" + selected.id + "-" + row.id,
+                                    );
+                                    if (control instanceof HTMLDetailsElement) {
+                                        control.open = true;
+                                        control
+                                            .querySelector("select")
+                                            ?.focus();
+                                    } else control?.focus();
+                                }}
+                            >
+                                {row.name} <ArrowRight size={15} aria-hidden />
+                            </button>
+                        ))
+                    ) : (
+                        <p>{busy ? "Loading…" : selected.empty}</p>
+                    ))}
+            </div>
+        </section>
+    );
+}
+
 function CrawlScope({ url, crawl }: { url: string; crawl: Crawl }) {
     return (
         <p style={{ overflowWrap: "anywhere" }}>
@@ -90,7 +219,7 @@ function CrawlOptions({
     const [pages, setPages] = useState(4);
     const crawl: Crawl = { mode: "crawl", max_depth: depth, max_pages: pages };
     return (
-        <details>
+        <details id={"kb-crawl-" + row.id}>
             <summary>Crawl website</summary>
             <CrawlScope url={row.url} crawl={crawl} />
             <div className="agent-actions">
@@ -133,6 +262,8 @@ export function UrlSources({
     api: Api;
     onSaved: () => Promise<void>;
 }) {
+    const [view, setView] = useState("Sources");
+    const [websiteSource, setWebsiteSource] = useState("");
     const [library, setLibrary] = useState<string>();
     const [schedule, setSchedule] = useState<{ row: Source; data: Schedule }>();
     async function editSchedule(row: Source, change?: Schedule) {
@@ -186,6 +317,8 @@ export function UrlSources({
     const [url, setUrl] = useState("");
     const [provider, setProvider] = useState<Provider>("url");
     const [targets, setTargets] = useState<{
+        url_policy?: boolean;
+        policy_admin?: boolean;
         confluence?: string;
         sharepoint?: string;
     }>({});
@@ -232,13 +365,24 @@ export function UrlSources({
         let current = true,
             delay = 500;
         let timer: ReturnType<typeof setTimeout>;
+        let snapshot = 0;
         async function poll() {
             try {
                 const next = await api.request<ImportJob>(
                     "/kb-url/jobs/" + watch,
                 );
                 if (!current) return;
-                setJob(next);
+                if ((next.snapshot ?? 0) < snapshot) {
+                    timer = setTimeout(poll, delay);
+                    return;
+                }
+                snapshot = next.snapshot ?? 0;
+                setJob((old) =>
+                    old?.job_id === next.job_id &&
+                    (old?.snapshot ?? 0) > (next.snapshot ?? 0)
+                        ? old
+                        : next,
+                );
                 if (["queued", "running"].includes(next.state)) {
                     timer = setTimeout(poll, delay);
                     delay = Math.min(delay * 2, 4000);
@@ -321,6 +465,26 @@ export function UrlSources({
         };
         setPreview(undefined);
         try {
+            if (operation === "refresh" && !crawl && row.website_enabled) {
+                const source = root + "/" + row.id;
+                const { saved } = await api.request<WebsiteCapabilities>(
+                    source + "/website",
+                );
+                if (saved) {
+                    if (saved.expected_revision !== row.revision)
+                        throw new Error("Source changed. Reload sources.");
+                    const receipt = await api.request<{ job_id: string }>(
+                        source + "/discover",
+                        "POST",
+                        saved,
+                        crypto.randomUUID(),
+                    );
+                    setWebsiteSource(row.id);
+                    setWatch(receipt.job_id);
+                    setView("Website Crawl");
+                    return;
+                }
+            }
             if (operation === "import" && preview) {
                 const receipt = await api.request<{ job_id: string }>(
                     path,
@@ -343,7 +507,7 @@ export function UrlSources({
                       : "Source unavailable.") +
                     (row.provider && row.provider !== "url"
                         ? " Ask your administrator to reconnect this account, then refresh."
-                        : " Reload sources and preview again."),
+                        : ""),
             );
         } finally {
             setBusy(false);
@@ -439,12 +603,24 @@ export function UrlSources({
             setBusy(false);
         }
     }
-    return (
-        <section aria-label="Knowledge Sources">
+    const sources = (
+        <div
+            hidden={
+                view !== "Sources" &&
+                (targets.url_policy || rows.some((r) => r.website_enabled))
+            }
+        >
+            <SourceTools
+                rows={rows}
+                busy={busy}
+                editing={!!editing}
+                watching={!!watch}
+            />
             <h3>Knowledge Sources</h3>
             <p>
-                Save a single public HTTPS page under an approved directory.
-                Only you can manage these settings.
+                Private sources · Public HTTPS (approved directories only)
+                {targets.confluence && " · Confluence"}
+                {targets.sharepoint && " · SharePoint"}
             </p>
             <form
                 className="research-fields"
@@ -689,7 +865,7 @@ export function UrlSources({
                     </ul>
                 </section>
             )}
-            {!watch && target && job && (
+            {!watch && target && job && !job.website && (
                 <div aria-live="polite">
                     {job.state === "succeeded" ? (
                         target.name +
@@ -789,6 +965,7 @@ export function UrlSources({
                                 busy || !!editing || !row.allowed || !!watch
                             }
                             aria-label={"Preview " + row.name}
+                            id={"kb-preview-" + row.id}
                             onClick={() => void acquire(row, "preview")}
                         >
                             Preview
@@ -807,13 +984,28 @@ export function UrlSources({
                                 busy || !!editing || !row.allowed || !!watch
                             }
                             aria-label={"Refresh " + row.name}
+                            id={"kb-refresh-" + row.id}
+                            title="Refresh the last website discovery scope or preview this page if no scope is saved"
                             onClick={() => void acquire(row, "refresh")}
                         >
                             Refresh
                         </button>
+                        {row.website_enabled && (
+                            <button
+                                disabled={busy || !!editing || !!watch}
+                                aria-label={"Website crawl for " + row.name}
+                                onClick={() => {
+                                    setWebsiteSource(row.id);
+                                    setView("Website Crawl");
+                                }}
+                            >
+                                <Network size={16} aria-hidden /> Website crawl
+                            </button>
+                        )}
                         <button
                             disabled={busy}
                             aria-label={"History " + row.name}
+                            id={"kb-history-" + row.id}
                             onClick={() => void showHistory(row)}
                         >
                             History
@@ -821,6 +1013,7 @@ export function UrlSources({
                         {row.document && (
                             <button
                                 aria-label={"Schedule refresh for " + row.name}
+                                id={"kb-schedule-" + row.id}
                                 disabled={busy || !!editing || !!watch}
                                 onClick={() => void editSchedule(row)}
                             >
@@ -830,6 +1023,7 @@ export function UrlSources({
                         {row.allowed && row.document?.status === "ready" && (
                             <button
                                 aria-label={"Collections for " + row.name}
+                                id={"kb-library-" + row.id}
                                 disabled={busy || !!watch}
                                 onClick={() => setLibrary(row.id)}
                             >
@@ -937,6 +1131,54 @@ export function UrlSources({
                     {preview?.data.crawl ? "Confirm crawl" : "Import knowledge"}
                 </button>
             </div>
+        </div>
+    );
+    return (
+        <section aria-label="Knowledge Sources">
+            {(targets.url_policy || rows.some((r) => r.website_enabled)) && (
+                <nav className="agent-actions" aria-label="URL workspace">
+                    {[
+                        "Sources",
+                        ...(rows.some((r) => r.website_enabled)
+                            ? ["Website Crawl", "Knowledge Pages", "History"]
+                            : []),
+                        "Settings",
+                    ].map((v) => (
+                        <button
+                            key={v}
+                            aria-pressed={view === v}
+                            onClick={() => setView(v)}
+                        >
+                            {v}
+                        </button>
+                    ))}
+                </nav>
+            )}
+            {view !== "Sources" && (
+                <WebsiteWorkspace
+                    initialSource={websiteSource}
+                    api={api}
+                    rows={rows.filter((r) => r.website_enabled)}
+                    view={view}
+                    job={job}
+                    watch={watch}
+                    monitor={(id) => {
+                        setJob(undefined);
+                        setWatch(id);
+                    }}
+                />
+            )}
+            {view === "Settings" && targets.url_policy && (
+                <UrlPolicy
+                    api={api}
+                    admin={!!targets.policy_admin}
+                    refresh={() => {
+                        setPreview(undefined);
+                        setReload((n) => n + 1);
+                    }}
+                />
+            )}
+            {sources}
         </section>
     );
 }

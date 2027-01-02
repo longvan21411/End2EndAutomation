@@ -5,7 +5,7 @@ import json
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..rag import ingest
-from . import chat, confluence, documents, research_urls, sharepoint
+from . import chat, confluence, documents, kb_policy, research_urls, sharepoint
 
 
 class Schedule(BaseModel):
@@ -51,6 +51,7 @@ def read(config, job):
 
 
 def check(db, config, options, users, did):
+    config = kb_policy.effective(db, config)
     chat.lock(db, f"research-sync:{did}")
     if db.execute(
         "SELECT 1 FROM ai_research_sync WHERE document_id=%s AND managed_source IS NOT NULL",
@@ -74,6 +75,8 @@ def check(db, config, options, users, did):
         if job["subject"] not in users:
             raise research_urls.Denied
         data = read(config, job)
+        if job["provider"] == "url":
+            kb_policy.current(db, config)
         outcome = "current" if ingest.digest(data) == job["content_hash"] else "changed"
     except (research_urls.Denied, confluence.Denied, sharepoint.Denied):
         outcome = "withdrawn"
@@ -93,6 +96,14 @@ def check(db, config, options, users, did):
         (did, owner, job["revision"], job["next_check"]),
     ).fetchone():
         return "skipped"
+    if outcome == "withdrawn" and job["provider"] == "url" and "KB_GENERATION" in config:
+        # Administrative changes must not erase personal Research snapshots.
+        db.execute(
+            """UPDATE ai_research_sync SET outcome='retry',next_check=now()+interval '1 hour'
+            WHERE document_id=%s""",
+            (did,),
+        )
+        return "retry"
     if outcome == "withdrawn":
         documents.remove(db, options, owner, did)
         return outcome

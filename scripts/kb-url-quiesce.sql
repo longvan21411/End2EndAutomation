@@ -9,4 +9,5 @@ BEGIN
     END IF;
 END $$;
 DELETE FROM ai_research_url_previews WHERE purpose='kb_url';
+UPDATE ai_kb_selection SET expires_at=now() WHERE expires_at>now();
 COMMIT;

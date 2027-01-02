@@ -67,3 +67,19 @@ type Archived = { archived: true; documents_retained: true };
 ```
 
 POST the create example above. PATCH the returned ID with `{"expected_revision":1,"name":"Updated manual"}`. At least one changed field must be supplied. For an archive after this edit send DELETE without a body and `If-Match: "2"`. Archived sources disappear from the active list. Existing personal documents remain. No network operation is exposed in this phase.
+
+## Website inventories
+
+Enabled only with `AI_KB_WEBSITE=1`. Under `/kb-url`, GET `sources/{id}/website` returns the approved seed root, supported methods, exact same-host indexes from comma-separated `AI_KB_INDEX_URLS` and ceilings. POST `sources/{id}/discover` requires an Idempotency-Key, expected_revision, authorize=true and absolute directory. Optional absolute include/exclude prefixes, indexes, method, max_pages, max_depth, max_bytes, seconds and interval narrow the run. Metadata permissions never grant content access.
+
+Poll the returned job URL. GET its `inventory` with limit and opaque cursor. POST eligible positions to `selection` on a completed discovery. POST the returned token and same positions to `confirm` within 15 minutes with a distinct Idempotency-Key. Replaying the same request returns the same receipt. Use the resulting job for per-page outcomes. POST an action of pause or resume to `control`, or empty POST to `cancel`. Use snapshot to ignore older responses. Invalid input returns 400, denied scope 403, missing or foreign records 404 and stale or conflicting requests 409.
+
+## Public URL administration
+
+In managed mode GET `/kb-url/policy` lists personal requests or all requests for a delegated reviewer. POST a kind of directory or index, canonical url and reason. POST a decision to `/kb-url/policy/{id}` with expected_revision, reason and action. Only edit accepts a replacement URL, during pending review. Each mutation requires a unique UUID Idempotency-Key. The reviewer-only `/kb-url/policy/audit` records the actor, decision, revision, generation and time. Listing uses the existing cursor format. Validation performs no publisher reads.
+
+## Coverage and refresh
+
+GET `/kb-url/sources/{id}/coverage` returns the current complete inventory ID, scope and time, latest attempt stage, allowed intervals, schedule generation, paginated page observations and searchable count. A null percentage means coverage is unavailable. Searchable pages require current visibility, a matching original, SQL chunks and persisted vectors. Results describe that read only.
+
+PUT `website-schedule` on the same source with inventory_id, generation (initially 0), enabled and interval_minutes. Both add_pages and replace_pages default to false. Additions exclude pages already present in the approved inventory. Review missing pages separately. POST `retire` with inventory_id, page_id, expected_revision and Idempotency-Key to authorize a verification job. Only an explicit publisher 404 or 410 may withdraw that revision.

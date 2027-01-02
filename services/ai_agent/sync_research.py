@@ -3,7 +3,7 @@
 from collections import Counter
 
 from . import routes
-from .storage import chat, research_sync
+from .storage import chat, kb_coverage, research_sync
 from .storage.database import connect
 
 
@@ -14,14 +14,20 @@ def run_due(app):
         if not users:
             raise ValueError("Configure individual accounts before synchronization")
         options = routes.rag_options()
-        jobs = db.execute("""SELECT document_id FROM ai_research_sync s
+        website = kb_coverage.dispatch(db, config, users)
+        jobs = db.execute(
+            """SELECT document_id FROM ai_research_sync s
             JOIN ai_documents USING(document_id) WHERE next_check<=now()
             AND (managed_source IS NULL OR EXISTS (
                 SELECT FROM ai_kb_url_pages p WHERE p.document_id=s.document_id
                 AND p.source_id=s.managed_source AND p.access_state!='withdrawn'
                 AND status='ready'))
-            AND status!='deleting' ORDER BY next_check,document_id LIMIT 10""").fetchall()
+            AND status!='deleting' ORDER BY next_check,document_id LIMIT %s""",
+            (9 if website else 10,),
+        ).fetchall()
     counts = Counter()
+    if website:
+        counts["website_queued"] += 1
     for job in jobs:
         with connect(config["AI_DATABASE"]) as db:
             try:

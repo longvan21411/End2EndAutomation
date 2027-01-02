@@ -59,6 +59,12 @@ def configure(db, owner, sid, payload, config):
         if source["revision"] != payload.expected_revision or source["active_job"]:
             raise chat.Conflict
         if payload.enabled:
+            if db.execute(
+                """SELECT 1 FROM ai_kb_website_sync WHERE source_id=%s
+                AND next_due IS NOT NULL""",
+                (sid,),
+            ).fetchone():
+                raise chat.Conflict
             if payload.interval_minutes not in intervals(config):
                 raise ValueError
             kb_url.Acquisition(kb_url.scope(owner, source), config).authorize_source(db)

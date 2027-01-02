@@ -1,6 +1,6 @@
 # KB URL Agent implementation plan
 
-Proposed System Agent role `kb_url`. Use [commands](MASTER_PROMPT.md) and [status](IMPLEMENTATION_STATUS.md). No phase is implied by another agent's numbering or completion.
+System Agent role `kb_url`, phases 01–23. Use [commands](MASTER_PROMPT.md) and [status](IMPLEMENTATION_STATUS.md). No phase is implied by another agent's numbering or completion.
 
 ## Design references
 
@@ -32,6 +32,11 @@ Each phase requires all earlier gates. Read the corresponding design references 
 | [16 · Automatic Synchronization](phases/16-automatic-synchronization.md) | Advanced sources | One effective update occurs per due revision, denied content is inaccessible and disabled replacement leaves bytes unchanged. |
 | [17 · Evaluation and Regression Testing](phases/17-evaluation-and-regression-testing.md) | Release | Deterministic cases pass, observed metrics meet recorded budgets and no required regression remains unresolved. |
 | [18 · Production Readiness](phases/18-production-readiness.md) | Release | Every required live gate has current evidence, rollback works and the operations owner accepts the runbook. Otherwise report blocked. |
+| [19 · Full Website Discovery and Crawling Engine](phases/19-full-website-discovery-and-crawling-engine.md) | Discovery | Confirmed selections resume within scope and budget with accurate page citations. |
+| [20 · Advanced Website Crawling UI and Progress Monitoring](phases/20-advanced-website-crawling-ui-and-progress-monitoring.md) | Workspace | Owners can select pages, control jobs and reconcile results after reload. |
+| [21 · Approved URL Management and Administration](phases/21-approved-url-management-and-administration.md) | Policy | Audited decisions apply across API, workers and retrieval without restarts. |
+| [22 · Incremental Synchronization and Knowledge Coverage](phases/22-incremental-synchronization-and-knowledge-coverage.md) | Maintenance | Complete and partial inventories produce safe revision decisions and reproducible coverage. |
+| [23 · Evaluation, Regression and Production Readiness](phases/23-evaluation-regression-and-production-readiness.md) | Extended release | Scale, regression, recovery and authorized live checks pass with operations acceptance. |
 
 ## Cross-phase gates
 
@@ -44,6 +49,9 @@ Each phase requires all earlier gates. Read the corresponding design references 
 | 11–12 | Verify original citations and current admin-scoped assignments without widening personal access. |
 | 13–16 | Repeat the security, publication and recovery checks for each new acquisition path. Reject ambiguous duplicate origins. |
 | 17–18 | Reproduce focused tests, full regression, populated upgrade and authorized live checks separately. |
+| 19–20 | Preserve single-page and small crawl behavior. Separate discovery authorization from confirmation to index selected pages. |
+| 21–22 | Recheck current policy on every path. Incomplete discovery cannot establish removal. |
+| 23 | Qualify the extended candidate against a frozen corpus and agreed budgets. Repeat live and rollback gates. |
 
 ## Sequencing decisions
 
@@ -51,3 +59,10 @@ Each phase requires all earlier gates. Read the corresponding design references 
 - Phase 07 uses existing synchronous processing. Phases 08–09 qualify extraction and persistence. Phase 10 introduces background work on the new API only.
 - Phase 12 is the single-page MVP. Use existing duplicate safeguards and manual refresh from first import. Phase 15 adds version history and explicit cross-origin conflict handling.
 - Phase 16 extends existing sync. Phase 17 measures fixture behavior. Phase 18 requires live evidence and operational recovery before release.
+- Phase 18 closes the original release. Its original terminal note applies to phases 01–18. Phase 19 follows verification of 18. Phases 19–23 are proposed extensions, disabled until their respective gates pass.
+
+## Documentation scenario
+
+Model Backstage with a synthetic host, seed `/docs/landing-page/doc-landing-page/`, allowed directory `/docs/` and exclusions `/docs/next/` and `/blog/`. Discover sibling catalog, templates and TechDocs pages. Keep exact index URLs such as `/llms.txt` and `/sitemap.xml` separately authorized. An index never grants site-wide access. Repeat on a second host under `/manual/` without host-specific logic.
+
+Use 1,500 pages, depth 10 and one request per second as test inputs within approved limits. These are neither deployment defaults nor a claim about the live site's size. Keep publisher and model simulations explicit. All new database changes use the next free migration number, upgrade populated stores twice and preserve a tested rollback path.

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from ..rag import ingest
 from ..rag.requirement_parser import HTML_VERSION
-from . import chat, confluence, documents, kb_connectors, research_urls, sharepoint
+from . import chat, confluence, documents, kb_connectors, kb_policy, research_urls, sharepoint
 
 Name = Annotated[
     str,
@@ -213,6 +213,7 @@ class Acquisition:
     def authorize_source(self, db):
         s = self.scope
         if s.provider == "url":
+            kb_policy.current(db, self.config)
             s.require(s.owner, self.roots, "configure")
             return None
         if self.crawl:

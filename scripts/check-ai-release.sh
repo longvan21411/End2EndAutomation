@@ -10,7 +10,8 @@ previous=${2:-}
 if [[ -n $previous ]]; then
     docker image inspect "$previous" >/dev/null
 fi
-export AI_RESEARCH_URL_ROOTS='' AI_CONFLUENCE_TOKENS='' AI_SHAREPOINT_TOKENS=''
+export AI_KB_POLICY='' AI_KB_WEBSITE='' AI_KB_INDEX_URLS='' AI_KB_SYNC_INTERVALS=60
+export AI_RESEARCH_URL_ROOTS='https://release.example.org/docs/' AI_CONFLUENCE_TOKENS='' AI_SHAREPOINT_TOKENS=''
 project="accept-$("$python_bin" -c 'import uuid; print(uuid.uuid4().hex)')"
 source_project=$project
 export PORT=0 POSTGRES_PORT=0 CHROMA_PORT=0 POSTGRES_USER=ai_agent POSTGRES_DB=ai_agent
@@ -47,12 +48,14 @@ start() {
         compose up --no-build -d --wait --wait-timeout 180 kb-url-worker
         test "$(compose exec -T kb-url-worker id -u)" = 10001
         compose exec -T kb-url-worker python services/ai_agent/kb_worker_health.py
-        compose exec -T api python -m services.ai_agent.sync_research
+        # The fixture process owns the only consumer during synthetic reads.
+        compose stop kb-url-worker
+        compose exec -T api python - "${1:-verify}" < tests/release_kb_fixture.py
     fi
     REQUIRE_AI_WEB=1 scripts/smoke-test.sh "$base"
 }
 model=$("$python_bin" -c 'from services.ai_agent.rag.embeddings import archive;print(archive())')
-start
+start seed
 "$python_bin" -m tests.release_fixture "$base" seed "$work/state.json"
 
 # Freeze writers, dump the database and capture cold vector and original file volumes.

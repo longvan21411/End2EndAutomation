@@ -7,6 +7,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from flask import g, has_request_context
+from flask.testing import FlaskClient
 from langchain_core.messages import AIMessage
 
 from app import app
@@ -39,12 +41,23 @@ def worker(sid, message):
         return [m.content for m in invoke.call_args.args[0][1:]]
 
 
+class IndependentClient(FlaskClient):
+    """Simulated concurrent requests need separate Flask globals and teardown."""
+
+    def open(self, *args, **kwargs):
+        if has_request_context():
+            with self.application.app_context():
+                return super().open(*args, **kwargs)
+        return super().open(*args, **kwargs)
+
+
 class ChatTests(unittest.TestCase):
     def setUp(self):
         # Each case uses the same subjects. Keep the production limit with a fresh time window.
         self.enterContext(
             patch.dict(app.extensions, ai_limit=RateLimit(app.extensions["ai_limit"].limit))
         )
+        self.enterContext(patch.object(app, "test_client_class", IndependentClient))
         self.client = app.test_client()
         self.factory = Mock()
         self.invoke = self.factory.return_value.bind_tools.return_value.invoke
@@ -99,6 +112,17 @@ class ChatTests(unittest.TestCase):
 @unittest.skipUnless(os.getenv("RUN_CHAT_POSTGRES") == "1", "use scripts/check-ai-chat.sh")
 class PostgresTests(unittest.TestCase):
     setUp = ChatTests.setUp
+
+    def test_nested_request_preserves_outer_connection(self):
+        with app.test_request_context(BASE + "/sessions", headers=ALICE):
+            outer = g.trace_db = Mock()
+            g.ai_subject = "alice"
+            response = app.test_client().get(BASE + "/sessions", headers=BOB)
+            self.assertEqual(response.status_code, 200)
+            self.assertIs(g.trace_db, outer)
+            self.assertEqual(g.ai_subject, "alice")
+            outer.close.assert_not_called()
+        outer.close.assert_called_once_with()
 
     def create(self):
         r = self.client.post(BASE + "/sessions", json={}, headers=ALICE)

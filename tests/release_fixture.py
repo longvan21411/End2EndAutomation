@@ -12,6 +12,16 @@ def check(client, mode, state):
     def post(path, body=None, **kwargs):
         return client.post(path, json=body, **kwargs).raise_for_status().json()
 
+    allowed = "https://release.example.org/docs/allowed"
+    docs = client.get("documents").raise_for_status().json()["items"]
+    assert [d["source"] for d in docs if d["source"].startswith("https://")] == [allowed]
+    hit = post("search", {"query": "Azure compass alignment manual", "top_k": 1})["matches"][0]
+    assert hit["citation"]["source"] == allowed
+    assert all(
+        m["citation"]["source"] != "https://release.example.org/docs/revoked"
+        for m in post("search", {"query": "Violet tulip field manual", "top_k": 5})["matches"]
+    )
+    print("PASS managed citation and withdrawal", mode)
     if mode == "seed":
         doc = post(
             "documents", files={"file": ("release.md", b"Deployment steps include smoke checks.")}

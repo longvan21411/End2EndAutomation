@@ -92,6 +92,7 @@ def main():
         AI_AGENT_TOKEN="",
         AI_AGENT_TOOL_PERMISSIONS="",
         AI_AGENT_ADMINS="browser",
+        AI_KB_WEBSITE="1",
         AI_RESEARCH_URL_ROOTS="https://docs.example.org/manual/",
         AI_CONFLUENCE_SITE="https://example.atlassian.net",
         AI_CONFLUENCE_CLOUD_ID="12345678-1234-1234-1234-123456789012",
@@ -103,6 +104,15 @@ def main():
         AI_AGENT_APPROVERS="browser,reviewer",
         BMF_OPTIONS={},
     )
+    scale_pages = {}
+    if os.getenv("RUN_KB_SCALE"):
+        from tests.test_kb_url_scale import EXPECTED, INDEX, ROOT, corpus, sitemap
+
+        app.config.update(AI_RESEARCH_URL_ROOTS=ROOT, AI_KB_INDEX_URLS=INDEX)
+        scale_pages = corpus()
+        scale_pages[INDEX] = sitemap(EXPECTED)
+    if os.getenv("RUN_KB_POLICY"):
+        app.config.update(AI_KB_POLICY="managed", AI_KB_POLICY_ADMINS="reviewer")
     if os.getenv("RUN_REQUIREMENT_WORKSPACE"):
         from services.ai_agent.agents import registry
         from services.ai_agent.agents.system import requirement
@@ -134,6 +144,15 @@ def main():
     calls = 0
 
     def publisher(url, kind):
+        if scale_pages:
+            return scale_pages[url]
+        if url.endswith("/docs/landing/"):
+            return "".join(
+                f'<a href="../{slug}">{slug}</a>'
+                for slug in ["catalog", "templates", "techdocs", "guide", "setup", "next/"]
+            ).encode()
+        if "/manual/docs/" in url:
+            return f"<h1>Website fixture {url}</h1>".encode()
         if url.endswith("/tree/"):
             return b'<p>Tree index</p><a href="first">First</a><a href="second">Second</a>'
         if url.endswith("/tree/first"):

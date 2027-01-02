@@ -1,6 +1,6 @@
 # KB URL Agent implementation register
 
-**17 of 18 verified.** Phase 18 is blocked pending live acceptance. See [operations](OPERATIONS.md), [scorecard v1](SCORECARD_V1.md) and [audit](AUDIT.md).
+**21 of 23 verified.** Phase 18 awaits the live run details and operations sign-off. Phases 19–22 passed fixture verification. Phase 23 local qualification passed. Production release remains blocked. See [operations](OPERATIONS.md), [scorecard v1](SCORECARD_V1.md) and [audit](AUDIT.md).
 
 [Commands](MASTER_PROMPT.md) · [Plan](IMPLEMENTATION_PLAN.md) · [Evidence rules](EVALUATION.md)
 
@@ -23,7 +23,16 @@
 | [15 · Versioning and Duplicate Detection](phases/15-versioning-and-duplicate-detection.md) | Verified | Fixture | [Evidence](#phase-15) |
 | [16 · Automatic Synchronization](phases/16-automatic-synchronization.md) | Verified | Fixture | [Evidence](#phase-16) |
 | [17 · Evaluation and Regression Testing](phases/17-evaluation-and-regression-testing.md) | Verified | Fixture | [Scorecard v1](SCORECARD_V1.md). User confirmed acceptance on 2027-01-01 |
-| [18 · Production Readiness](phases/18-production-readiness.md) | Blocked | Fixture and live | Local rehearsal passed. [Live checks and owner acceptance](OPERATIONS.md#live-acceptance-record) outstanding |
+| [18 · Production Readiness](phases/18-production-readiness.md) | Blocked | Fixture and live | Local rehearsal passed. User reports live tests passed. [Run details and owner acceptance](OPERATIONS.md#live-acceptance-record) pending |
+| [19 · Full Website Discovery and Crawling Engine](phases/19-full-website-discovery-and-crawling-engine.md) | Verified | Fixture | [Website fixtures](#phase-19) |
+| [20 · Advanced Website Crawling UI and Progress Monitoring](phases/20-advanced-website-crawling-ui-and-progress-monitoring.md) | Verified | Fixture | [Workspace](#phase-20) |
+| [21 · Approved URL Management and Administration](phases/21-approved-url-management-and-administration.md) | Verified | Fixture | [Policy](#phase-21) |
+| [22 · Incremental Synchronization and Knowledge Coverage](phases/22-incremental-synchronization-and-knowledge-coverage.md) | Verified | Fixture | [Website synchronization](#phase-22) |
+| [23 · Evaluation, Regression and Production Readiness](phases/23-evaluation-regression-and-production-readiness.md) | Blocked | Fixture and live | [Local checks passed, release pending](#phase-23-local-qualification) |
+
+## Extension prerequisites
+
+The user confirmed the Phase 18 live tests passed on 2027-01-01. Verification still requires supporting run details and operations owner acceptance in the [acceptance matrix](OPERATIONS.md#live-acceptance-record). Keep the Phase 17 sign-off and use the [paired local timings](SCORECARD_V2.md#paired-shared-path) to track performance. Approved budgets, manual evidence and recurring database warnings remain open. Planning adds no verification credit.
 
 ## Recording rules
 
@@ -209,3 +218,47 @@ Apply migrations and invoke `python -m services.ai_agent.sync_research` repeated
 - `bash scripts/check-ai-rag.sh research-recovery` passed 3 including populated upgrade, restored managed citation and denied access. Ruff, shell syntax and whitespace checks passed. All final exits 0, no skips. Disposable projects removed. Local image tags retained.
 
 No deployment or live calls. Require authorized imports and scheduled refresh, managed access on the actual rollback build, post-restart UI and citation, credential rotation, revocation, alert routing, retention, shutdown and operations owner acceptance before release.
+
+## Phase 19
+
+2027-01-01 · Base ae04b3d with local changes. Checked the Phase 19 prerequisite against the [live acceptance record](OPERATIONS.md#live-acceptance-record) and Phase 18 evidence. Five groups lack live results and recovery has fixture evidence only. Operations owner acceptance is missing. Phase 19 blocked pending Phase 18 verification. Stopped the 19–23 range before implementation. Register only, no tests, live calls or deployment.
+
+2027-01-01 · Base ae04b3d with local changes. The user reported Phase 18 complete. Rechecked the [acceptance matrix](OPERATIONS.md#live-acceptance-record) and searched the workspace for a separate release record. The matrix still lacks live results and operations approval. Requested the supporting record to reconcile the report. Phase 19 remains blocked pending verification. Register only, no implementation, tests or live calls.
+
+2027-01-01 · Base ae04b3d with local changes. Recorded the user’s confirmation of live test success in the register and operations record. The Phase 19 prerequisite check remains blocked on the release record and operations owner acceptance. No tests rerun, live calls, application changes or deployment.
+
+2027-01-02 · Base ae04b3d plus local changes. User directed extension development to proceed independently of Phase 18. This does not authorize release, live reads or deployment. Migration 069, isolated index parsers, website store, worker, routes, typed client contracts and recovery fixtures added. Feature off by default.
+
+Disposable Docker, simulated HTTPS. Reviewed the API journey in Acquisition.test_website. The synthetic landing page and 12 children required 13 reads (1,448 bytes), including catalog and excluding next. Separate worker invocations paused and resumed, imported two selected pages (188 bytes), replayed the same receipt and returned the catalog citation. A second discovery retained the completed page on cancellation. Second host tested stale lease, malformed XML, exact index permission and truncation to 12. No real publishers contacted.
+
+Baseline 35 passed. The first expanded run found a disabled endpoint returning 400. After moving the feature check, bash scripts/check-ai-rag.sh tests.test_kb_url passed 37. Additional Acquisition.test_website_depth_and_expiry passed separately. research-recovery passed all 3 with populated 068, migration replay and restore. Final exits 0, no skips. Temporary services removed. Existing psycopg warning remains. See [API](API_DESIGN.md) and [model](DATA_MODEL.md).
+
+## Phase 20
+
+2027-01-02 · Base ae04b3d plus local changes. WebsiteWorkspace, UrlSources, API, job snapshots, compose flags and browser fixtures. RUN_AI_WEB=1 AI_WEB_GREP='KB URL|Research collections' bash scripts/check-ai-rag.sh built the client and passed 10 journeys after fixing the selected source on completion. Expanded 'KB URL website' passed separately after restoring desktop navigation before disconnect. Chromium 148.0.7778.96, 1280×720 and 390×844, synthetic desktop and mobile screenshots attached during the test. Keyboard discovery, excluded next, two-page selection, invalidated preview, lost acknowledgement with same key, pause/reload/resume, 6 selected and 6 imported, History, cancellation, stale response and account switch verified. No live reads. Exit 0, no skips. Disposable services removed. Bundle size and Lucide warnings remain.
+
+## Phase 21
+
+2027-01-02 · Base ae04b3d plus local changes. Migration 070, policy resolver, API, worker, scheduler, visibility, compose, Settings and [operator procedure](OPERATIONS.md#managed-url-decisions). Disposable deployment only. Operator boundaries from synthetic roots with bob or reviewer delegated independently of profile administration. No production cutover.
+
+bash scripts/check-ai-rag.sh tests.test_kb_url tests.test_research_urls tests.test_research_collections passed 65. Fixed an empty overlap projection, then verified conflicting edits, self-approval denial, replay, audit, revocation during fetch and denied rollback. Expanded Acquisition.test_policy_decisions passed separately with store outage and revocation during answer generation. research-recovery passed 3 including comparison and rejection of a stale reader. Chromium Phase 20 filter passed 10 with one opt-in skip. RUN_KB_POLICY=1 with 'KB URL delegated' passed that separate requester/reviewer journey after narrowing an ambiguous assertion. Final exits 0. Services removed. Two connection warnings remain. Site operator delegation and migration comparison are required before any live use.
+
+## Phase 22
+
+2027-01-02 · Base ae04b3d plus local changes. Migration 071, external dispatcher, coverage and removal APIs, worker and website workspace. See [schedule ownership and rollback](OPERATIONS.md#website-synchronization). No live schedule or deployment.
+
+Disposable PostgreSQL, Chroma, local originals and mocked transport. Acquisition.test_website_sync discovered 10, indexed 8, verified 8/10 (80%), replaced one catalog page at revision 2, added TechDocs at revision 1 and retained the absent page. The new inventory still had 8/10 searchable. A successful publisher read retained the missing page. A separate authorized simulated removal withdrew it. Disabled the next occurrence after one read and verified no more work and the same complete baseline. Acquisition.test_website_review_schedule separately exercised the external dispatcher and a second host with 0/2 searchable and no publication. A truncated inventory preserved that baseline.
+
+bash scripts/check-ai-rag.sh tests.test_kb_url tests.test_research_collections tests.test_research_urls passed 66. Additional check-only dispatcher test passed separately. research-recovery passed 3. Phase 20 browser selection built successfully, passed 10 including 6/6 coverage and schedule on/off, and skipped the opt-in policy test verified separately in Phase 21. Registry selection passed 17 with 1 opt-in live skip. All exits 0. Services cleaned up. Recurring connection warnings and large-bundle warning remain. Coverage reconciliation cost at large scale is unmeasured.
+
+## Phase 23
+
+2027-01-02 · Base ae04b3d plus local changes. Reviewed the Phase 17 scorecard, Phase 18 operations record, extension fixtures and local image inventory. docker image ls found Phase 17 and 18 images, exit 0. Ruff, Prettier and git diff --check passed. The initial v2 prerequisite assessment identified missing approved performance budgets, representative release environment, named owners, selected rollback image, matched backup and live authorizations. Stopped at the required gate. No candidate qualification, load run, live call or deployment. Release withheld.
+
+### Phase 23 local qualification
+
+2027-01-02 · ae04b3d plus working changes. The user authorized local qualification with simulated publishers and disposable infrastructure. Phase 22 fixtures passed. The [v2 scorecard](SCORECARD_V2.md) records the build, commands, failures, reruns, timings and remaining gates. Added a pinned scale corpus, browser journey, populated recovery comparisons, managed release and previous-reader assertions. Fixed isolated parser imports in Dockerfile, isolated nested request tests and extended monitoring, quiescence and the runbook.
+
+Fixture results were 1,500/1,500 discovered, zero unexpected reads, 3 unique imports from 4 selections, 2/2 correct top-1 citations and 2/2 denied searches empty. Backend passed 307 with no skips. Built browser passed 69 plus three separately exercised opt-ins and the scale journey. Both recovery variants and the two-image rollback rehearsal passed. Registry, policy, offline and image checks passed 22 with one live BMF skip. Five final focused checks passed without connection warnings. Ruff, Prettier, shell syntax and git diff --check passed.
+
+Release withheld. No live extension calls or deployment. Phase 18 still needs supporting evidence and operations sign-off. Resolve remaining database warnings, obtain performance acceptance and complete the authorized live and operations checks before marking Phase 23 Verified.
