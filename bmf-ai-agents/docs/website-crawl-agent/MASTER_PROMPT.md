@@ -1,18 +1,18 @@
-# KB URL Agent commands
+# Website Crawl Agent commands
 
 Start at the repository root. Read [routing](../../../AGENTS.md), the [register](IMPLEMENTATION_STATUS.md), [plan](IMPLEMENTATION_PLAN.md) and relevant guides. Keep this roadmap independent of Research and all other phase numbers.
 
 | Request | Action |
 |---|---|
-| Implement KB URL Agent Phase NN | Work on exactly one phase. For 01 write only audit evidence and register updates. |
-| Implement KB URL Agent Phases NN–NN | Accept hyphen or en dash. Process both endpoints and all intervening phases in order. |
-| Continue KB URL Agent implementation | Resume the earliest unverified phase only. If all are verified report readiness. |
-| Show KB URL Agent progress | Count statuses, identify missing or stale evidence, blockers and next phase. |
-| Review KB URL Agent Phase NN | Compare guide, implementation and tests. Report findings by severity with file, location, impact and reproduction. |
-| Verify KB URL Agent Phase NN | Run applicable checks and report pass, fail, skip or missing evidence per criterion. |
-| Fix KB URL Agent Phase NN | Reproduce confirmed gaps, correct within scope, verify again and update evidence. Keep 01 audit-only. |
-| Run KB URL Agent regression | Run the [regression matrix](EVALUATION.md) for implemented features. Identify unimplemented coverage separately. |
-| Show KB URL Agent readiness | Report each release gate, deployment dependencies, unresolved risks and release recommendation. |
+| Implement Website Crawl Agent Phase NN | Work on exactly one phase. For 01 write only audit evidence and register updates. |
+| Implement Website Crawl Agent Phases NN–NN | Accept hyphen or en dash. Process both endpoints and all intervening phases in order. |
+| Continue Website Crawl Agent implementation | Resume the earliest unverified phase only. If all are verified report readiness. |
+| Show Website Crawl Agent progress | Count statuses, identify missing or stale evidence, blockers and next phase. |
+| Review Website Crawl Agent Phase NN | Compare guide, implementation and tests. Report findings by severity with file, location, impact and reproduction. |
+| Verify Website Crawl Agent Phase NN | Run applicable checks and report pass, fail, skip or missing evidence per criterion. |
+| Fix Website Crawl Agent Phase NN | Reproduce confirmed gaps, correct within scope, verify again and update evidence. Keep 01 audit-only. |
+| Run Website Crawl Agent regression | Run the [regression matrix](EVALUATION.md) for implemented features. Identify unimplemented coverage separately. |
+| Show Website Crawl Agent readiness | Report each release gate, deployment dependencies, unresolved risks and release recommendation. |
 
 Questions, progress, review, verification, regression and readiness leave tracked files unchanged. Use isolated workspaces for generated outputs. Do not initiate private imports, live calls, shared migrations, deployments, commits or pushes without authorization.
 
@@ -26,6 +26,6 @@ Questions, progress, review, verification, regression and readiness leave tracke
 
 ## Documentation crawling
 
-Use the [ordered guides](IMPLEMENTATION_PLAN.md#ordered-guides) for commands such as `Implement KB URL Agent Phase 19`, `Implement KB URL Agent Phases 19–22` and `Verify KB URL Agent Phase 23`. Check the Phase 18 live evidence and operations acceptance first. A closed checklist does not supply these results. While blocked, report missing evidence and stop before implementation.
+Use the [ordered guides](IMPLEMENTATION_PLAN.md#ordered-guides) for commands such as `Implement Website Crawl Agent Phase 19`, `Implement Website Crawl Agent Phases 19–22` and `Verify Website Crawl Agent Phase 23`. Check the Phase 18 live evidence and operations acceptance first. A closed checklist does not supply these results. While blocked, report missing evidence and stop before implementation.
 
 Use synthetic Backstage-style and unrelated documentation fixtures. Require independent authorization for live publisher reads, including metadata discovery. Phase 23 repeats release qualification for the extended build. Report the two release decisions separately.

@@ -78,7 +78,7 @@ export function KnowledgePages({
             const run = jobs.find((j) => j.website && !j.inventory_id);
             const pages = run
                 ? await api.list<Page>(
-                      "/kb-url/jobs/" + run.job_id + "/knowledge-pages",
+                      "/website-crawl/jobs/" + run.job_id + "/knowledge-pages",
                   )
                 : [];
             if (alive) setResult({ run, pages, saved: caps.saved });

@@ -16,7 +16,7 @@ Provide one effective policy resolver shared by API, worker, scheduler and docum
 
 ## Relevant files
 
-Inspect `services/ai_agent/{config,routes,sync_research}.py`, `storage/{research_urls,kb_url,kb_crawl,kb_jobs,kb_sync,documents,chat}.py` under that package, migrations defining ai_kb_visible, `compose.yaml`, `web/src/url-sources.tsx`, `tests/test_kb_url.py` and `tests/test_research_recovery.py`.
+Inspect `services/ai_agent/{config,routes,sync_research}.py`, `storage/{research_urls,website_crawl,kb_crawl,kb_jobs,kb_sync,documents,chat}.py` under that package, migrations defining ai_kb_visible, `compose.yaml`, `web/src/url-sources.tsx`, `tests/test_website_crawl.py` and `tests/test_research_recovery.py`.
 
 ## Frontend
 
@@ -39,7 +39,7 @@ Only deployment operators control delegation and emergency disablement. Protect 
 
 ## Automated tests
 
-Run the focused KB URL and Research URL suites, research-recovery and the Phase 20 browser selection. Add two owners, separate reviewer, revoked administrator, conflicting edits, duplicate submissions, overlapping directories and policy-store outage. Revoke during download and answer generation. Assert zero new denied fetches, publications or disclosures.
+Run the focused Website Crawl and Research URL suites, research-recovery and the Phase 20 browser selection. Add two owners, separate reviewer, revoked administrator, conflicting edits, duplicate submissions, overlapping directories and policy-store outage. Revoke during download and answer generation. Assert zero new denied fetches, publications or disclosures.
 
 ## Manual verification
 

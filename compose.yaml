@@ -8,7 +8,7 @@ services:
   api:
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
-    profiles: ["ai", "kb-url"]
+    profiles: ["ai", "website-crawl"]
     build: .
     ports:
       - "127.0.0.1:${PORT:-5000}:5000"
@@ -75,10 +75,10 @@ services:
       - ai_models:/home/appuser/.cache/chroma
     command: ["sh", "-ec", "python -m services.ai_agent.migrate && exec gunicorn --bind 0.0.0.0:5000 --workers 2 --threads 2 --timeout 180 app:app"]
 
-  kb-url-worker:
-    profiles: ["kb-url"]
+  website-crawl-worker:
+    profiles: ["website-crawl"]
     build: .
-    command: ["python", "-m", "services.ai_agent.run_kb_url"]
+    command: ["python", "-m", "services.ai_agent.run_website_crawl"]
     restart: unless-stopped
     stop_grace_period: 90s
     healthcheck:

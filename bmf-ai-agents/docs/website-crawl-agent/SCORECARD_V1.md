@@ -1,4 +1,4 @@
-# KB URL evaluation v1
+# Website Crawl evaluation v1
 
 2027-01-01 | Base `0c270cb` with local changes | [Phase 17](phases/17-evaluation-and-regression-testing.md) | **Verified with user sign-off**
 
@@ -6,7 +6,7 @@ Python 3.12, disposable Docker PostgreSQL and Chroma, local originals and cached
 
 ## Frozen cases
 
-IDs below use `tests.test_kb_url.Acquisition` unless qualified. In [test_scorecard_v1](../../../tests/test_kb_url.py), U is `https://docs.example.org/manual/<run UUID>`. The import result binds a fresh document ID to each URL. Alice owns both documents. Bob must receive 404 for each. North and south label separate documents, with project and account isolation exercised separately by the assignment tests.
+IDs below use `tests.test_website_crawl.Acquisition` unless qualified. In [test_scorecard_v1](../../../tests/test_website_crawl.py), U is `https://docs.example.org/manual/<run UUID>`. The import result binds a fresh document ID to each URL. Alice owns both documents. Bob must receive 404 for each. North and south label separate documents, with project and account isolation exercised separately by the assignment tests.
 
 | Query | Expected result for Alice | Observed per run |
 |---|---|---|
@@ -20,7 +20,7 @@ IDs below use `tests.test_kb_url.Acquisition` unless qualified. In [test_scoreca
 
 ## Operational observations
 
-Run `bash scripts/check-ai-rag.sh tests.test_kb_url.Acquisition.test_scorecard_v1` twice with fresh stores. The runner also includes it in the default suite. One client alternates two queries ten times. Nearest-rank p50 and p95 use sorted requests 10 and 19. Throughput uses summed request time. Drain covers confirmation through worker completion in import order. RSS is the Python process high-water mark, excluding services.
+Run `bash scripts/check-ai-rag.sh tests.test_website_crawl.Acquisition.test_scorecard_v1` twice with fresh stores. The runner also includes it in the default suite. One client alternates two queries ten times. Nearest-rank p50 and p95 use sorted requests 10 and 19. Throughput uses summed request time. Drain covers confirmation through worker completion in import order. RSS is the Python process high-water mark, excluding services.
 
 | Run | p50 ms | p95 ms | Requests/s | Cancel ms | Drain ms, north / south | Peak KiB |
 |---|---:|---:|---:|---:|---:|---:|
@@ -39,24 +39,24 @@ All commands below exited 0. Overlapping selections are reported separately. Com
 |---|---|
 | `.venv/bin/python -m unittest -v tests.test_ai_agent tests.test_ai_team.TeamTests tests.test_research_urls.Policy` | 17 passed, opt-in live BMF skipped, same as baseline |
 | `bash scripts/check-ai-rag.sh tests.test_research_collections tests.test_research_urls tests.test_ai_rag.OfflineTests` | 30 passed, same as baseline |
-| `bash scripts/check-ai-rag.sh` | 299 passed, zero skips on repeat. Includes KB URL, both providers, Git, React, UI/UX, Requirement, CFW, chat and restart checks |
+| `bash scripts/check-ai-rag.sh` | 299 passed, zero skips on repeat. Includes Website Crawl, both providers, Git, React, UI/UX, Requirement, CFW, chat and restart checks |
 | `bash scripts/check-ai-rag.sh research-recovery` | 3/3 as at baseline. Recovery.test_legacy, test_seed and test_restore cover populated 060 upgrade, cold restore, manifest integrity, owner citations, Bob denial and reindex |
-| `RUN_AI_WEB=1 bash scripts/check-ai-rag.sh` with AI_WEB_GREP unset | 68 passed including both baseline Research journeys and seven KB URL journeys. Two opt-in workspaces skipped |
+| `RUN_AI_WEB=1 bash scripts/check-ai-rag.sh` with AI_WEB_GREP unset | 68 passed including both baseline Research journeys and seven Website Crawl journeys. Two opt-in workspaces skipped |
 | `RUN_REQUIREMENT_WORKSPACE=1 AI_WEB_GREP='Requirement workspace private baseline' RUN_AI_WEB=1 bash scripts/check-ai-rag.sh` | 1 passed |
 | `RUN_UI_WORKSPACE=1 bash scripts/check-browser-jobs.sh tests.test_ui_workspace` | 2 passed including browser coverage |
 | `docker build -t kb-url-phase17:0c270cb-local .` then `bash scripts/check-ai-release.sh kb-url-phase17:0c270cb-local` | Image c96df46a7eeb passed non-root startup, smoke, restore to a second project, search, reindex, approval replay and metrics |
-| `bash scripts/check-ai-rag.sh tests.test_kb_url.Acquisition.test_duplicate_divergence tests.test_kb_url.Acquisition.test_replacement_history` | 2/2 after adding the second-host case following the shared run |
+| `bash scripts/check-ai-rag.sh tests.test_website_crawl.Acquisition.test_duplicate_divergence tests.test_website_crawl.Acquisition.test_replacement_history` | 2/2 after adding the second-host case following the shared run |
 
 Browser runs used CHROMIUM_PATH for the installed headless shell and LD_LIBRARY_PATH for its cached runtime libraries. Runners removed disposable projects and volumes. The local image remains available.
 
 ## Branch coverage
 
-- `tests.test_ai_team.TeamTests.test_profile_configuration` and `tests.test_ai_chat.PostgresTests.test_manage_agents` reject KB URL grants and check the system role partition.
+- `tests.test_ai_team.TeamTests.test_profile_configuration` and `tests.test_ai_chat.PostgresTests.test_manage_agents` reject Website Crawl grants and check the system role partition.
 - `test_binding_and_refresh` rejects preview reuse in both legacy and managed directions. `test_duplicate_divergence` rejects identical content at mirror.example.org with 409 and no original ID. The same-host copy later diverges and the telescope query cites its own URL. `test_replacement_history` covers revision changes.
 - `test_managed_assignment` checks Alice's CFW pin, unassigned FLeaT, Bob, stale sessions, repinning and revocation during generation. `test_stale` exercises stale data.
 - `test_crawl`, `test_crawl_resume`, `test_race_and_commit_replay` and `test_reclaimed_job_rejects_late_failure` cover cycles, interruption, two concurrent submissions returning one job, one committed revision and stale workers.
-- `test_cancel_retry_and_revocation`, `test_managed_sync`, `test_sync_disabled_during_read`, `test_enterprise_confluence` and `test_enterprise_sharepoint` cover retries, disabled schedules, access expiry, outage and denial. `tests.test_kb_url.Extraction.test_limits` checks rejected input.
-- [Workspace](../../../web/tests/workspace.spec.ts) selections `KB URL|Research collections` exercise untrusted labels, restricted readers, preview, progress, retry, history and assignments. [Recovery](../../../web/tests/recovery.spec.ts) includes keyboard submission, reload, failed history and broken citations.
+- `test_cancel_retry_and_revocation`, `test_managed_sync`, `test_sync_disabled_during_read`, `test_enterprise_confluence` and `test_enterprise_sharepoint` cover retries, disabled schedules, access expiry, outage and denial. `tests.test_website_crawl.Extraction.test_limits` checks rejected input.
+- [Workspace](../../../web/tests/workspace.spec.ts) selections `Website Crawl|Research collections` exercise untrusted labels, restricted readers, preview, progress, retry, history and assignments. [Recovery](../../../web/tests/recovery.spec.ts) includes keyboard submission, reload, failed history and broken citations.
 
 ## Acceptance
 

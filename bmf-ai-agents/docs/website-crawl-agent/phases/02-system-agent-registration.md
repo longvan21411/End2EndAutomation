@@ -4,7 +4,7 @@
 
 ## Objective
 
-Expose exactly one internal KB URL Agent and preserve current profile grants.
+Expose exactly one internal Website Crawl Agent and preserve current profile grants.
 
 ## Scope
 
@@ -12,7 +12,7 @@ Role metadata and catalog visibility only. Preserve behavior outside this phase.
 
 ## Prerequisites
 
-Verify [Phase 01](01-existing-implementation-audit.md) and earlier evidence. Resolve any kb_url profile collision before reserving the ID.
+Verify [Phase 01](01-existing-implementation-audit.md) and earlier evidence. Resolve any website_crawl profile collision before reserving the ID.
 
 ## Existing functionality to reuse
 
@@ -26,7 +26,7 @@ Also inspect [agents/contracts.py](../../../../services/ai_agent/agents/contract
 
 ## Detailed implementation steps
 
-1. Define the proposed agents/system/kb_url.py metadata, version and dependencies.
+1. Define the proposed agents/system/website_crawl.py metadata, version and dependencies.
 2. Add the role with descriptive metadata only.
 3. Check profile validation, version fingerprints and activity rendering.
 4. Define the explicit management-only set from [architecture](../ARCHITECTURE.md). Keep SKILLS empty and place management actions outside planner dispatch. Extend the contract test to prove disjoint, exhaustive role coverage.

@@ -99,7 +99,6 @@ from .storage import (
     kb_jobs,
     kb_policy,
     kb_sync,
-    kb_url,
     kb_website,
     management,
     memory,
@@ -114,6 +113,7 @@ from .storage import (
     sharepoint,
     token_report,
     traces,
+    website_crawl,
 )
 from .storage import (
     requirement_quality as requirement_quality_store,
@@ -481,9 +481,9 @@ def owned(view=None, *, schema=None):
             return error(403, "agent_denied", "Use a URL under an approved HTTPS directory.")
         except research_urls.FetchError as exc:
             return error(502, exc.reason, exc.message)
-        except kb_url.Missing:
+        except website_crawl.Missing:
             return error(404, "not_found", "URL source unavailable.")
-        except kb_url.Duplicate:
+        except website_crawl.Duplicate:
             return error(
                 409,
                 "duplicate_content",
@@ -493,10 +493,8 @@ def owned(view=None, *, schema=None):
             return error(404, "not_found", "Collection unavailable.")
         except documents.MissingDocument:
             return error(404, "not_found", "Document not found.")
-        except ingest.InvalidDocument:
-            return error(
-                400, "invalid_document", "Check file content, format and extraction limits."
-            )
+        except ingest.InvalidDocument as exc:
+            return error(400, "invalid_document", exc.message)
         except ingest.ModelUnavailable:
             return error(
                 503,
@@ -2476,21 +2474,32 @@ def website_flag(row):
     return row
 
 
-@ai_agent_bp.get("/kb-url/sources")
+def crawl_route(method, path):
+    """Keep existing clients and saved job links on the same authenticated handlers."""
+
+    def register(view):
+        for prefix in ("/website-crawl", "/kb-url"):
+            ai_agent_bp.add_url_rule(prefix + path, view_func=view, methods=[method])
+        return view
+
+    return register
+
+
+@crawl_route("GET", "/sources")
 @owned
 def kb_sources(db, owner, cursor, limit):
-    rows = kb_url.listing(db, owner, cursor, limit)
+    rows = website_crawl.listing(db, owner, cursor, limit)
     return collection(
-        [website_flag(kb_url.settings(owner, row, kb_roots(), g.kb_grants)) for row in rows],
+        [website_flag(website_crawl.settings(owner, row, kb_roots(), g.kb_grants)) for row in rows],
         limit,
         "id",
     )
 
 
-@ai_agent_bp.post("/kb-url/sources")
-@owned(schema=kb_url.Create)
+@crawl_route("POST", "/sources")
+@owned(schema=website_crawl.Create)
 def create_kb_source(db, owner, payload):
-    row = kb_url.create(
+    row = website_crawl.create(
         db,
         owner,
         payload.name,
@@ -2502,16 +2511,18 @@ def create_kb_source(db, owner, payload):
     return serialize(website_flag({**row, "allowed": True})), 201
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>")
+@crawl_route("GET", "/sources/<uuid:sid>")
 @owned
 def kb_source(db, owner, sid, **kwargs):
-    return serialize(kb_url.settings(owner, kb_url.get(db, owner, sid), kb_roots(), g.kb_grants))
+    return serialize(
+        website_crawl.settings(owner, website_crawl.get(db, owner, sid), kb_roots(), g.kb_grants)
+    )
 
 
-@ai_agent_bp.patch("/kb-url/sources/<uuid:sid>")
-@owned(schema=kb_url.Update)
+@crawl_route("PATCH", "/sources/<uuid:sid>")
+@owned(schema=website_crawl.Update)
 def update_kb_source(db, owner, sid, payload):
-    row = kb_url.change(
+    row = website_crawl.change(
         db,
         owner,
         sid,
@@ -2524,31 +2535,31 @@ def update_kb_source(db, owner, sid, payload):
     return serialize(website_flag({**row, "allowed": True}))
 
 
-@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/preview")
-@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/refresh")
-@owned(schema=kb_url.Preview)
+@crawl_route("POST", "/sources/<uuid:sid>/preview")
+@crawl_route("POST", "/sources/<uuid:sid>/refresh")
+@owned(schema=website_crawl.Preview)
 def preview_kb_source(db, owner, sid, payload):
-    action = kb_url.acquisition(db, owner, sid, payload, g.kb_config)
+    action = website_crawl.acquisition(db, owner, sid, payload, g.kb_config)
     return action.preview(db, rag_options())
 
 
-@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/import")
-@owned(schema=kb_url.Confirm)
+@crawl_route("POST", "/sources/<uuid:sid>/import")
+@owned(schema=website_crawl.Confirm)
 def import_kb_source(db, owner, sid, payload):
     key = request.headers.get("Idempotency-Key", "")
     if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", key):
         return error(400, "invalid_request", "Provide an import request key.")
     jid = kb_jobs.enqueue(db, owner, sid, payload, key, g.kb_config)
-    return {"job_id": jid, "status_url": f"/api/ai-agent/kb-url/jobs/{jid}"}, 202
+    return {"job_id": jid, "status_url": f"/api/ai-agent/website-crawl/jobs/{jid}"}, 202
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/schedule")
+@crawl_route("GET", "/sources/<uuid:sid>/schedule")
 @owned
 def kb_schedule(db, owner, sid, **kwargs):
     return kb_sync.status(db, owner, sid, g.kb_config)
 
 
-@ai_agent_bp.put("/kb-url/sources/<uuid:sid>/schedule")
+@crawl_route("PUT", "/sources/<uuid:sid>/schedule")
 @owned(schema=kb_sync.Schedule)
 def set_kb_schedule(db, owner, sid, payload):
     if payload.enabled and payload.interval_minutes not in kb_sync.intervals(g.kb_config):
@@ -2556,10 +2567,19 @@ def set_kb_schedule(db, owner, sid, payload):
     return kb_sync.configure(db, owner, sid, payload, g.kb_config)
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/pages")
+@crawl_route("GET", "/sources/<uuid:sid>/knowledge")
+@owned
+def kb_knowledge(db, owner, sid, cursor, limit):
+    source = website_crawl.get(db, owner, sid)
+    website_crawl.scope(owner, source).require(owner, kb_roots(), "configure", g.kb_grants)
+    limit = min(limit, 10)
+    return collection(website_crawl.knowledge(db, owner, sid, cursor, limit), limit, "page_id")
+
+
+@crawl_route("GET", "/sources/<uuid:sid>/pages")
 @owned
 def kb_pages(db, owner, sid, cursor, limit):
-    kb_url.get(db, owner, sid)
+    website_crawl.get(db, owner, sid)
     rows = db.execute(
         """SELECT page_id,url,checked_at,document_revision AS revision,
         CASE WHEN ai_kb_visible(document_id) THEN document_id END AS document_id,
@@ -2575,16 +2595,16 @@ def kb_pages(db, owner, sid, cursor, limit):
     return collection(rows, limit, "page_id")
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/pages/<uuid:pid>/revisions")
+@crawl_route("GET", "/sources/<uuid:sid>/pages/<uuid:pid>/revisions")
 @owned
 def kb_revisions(db, owner, sid, pid, cursor, limit):
-    source = kb_url.get(db, owner, sid)
-    kb_url.scope(owner, source).require(owner, kb_roots(), "configure", g.kb_grants)
+    source = website_crawl.get(db, owner, sid)
+    website_crawl.scope(owner, source).require(owner, kb_roots(), "configure", g.kb_grants)
     if not db.execute(
         "SELECT 1 FROM ai_kb_url_pages WHERE owner_id=%s AND source_id=%s AND page_id=%s",
         (owner, sid, pid),
     ).fetchone():
-        raise kb_url.Missing
+        raise website_crawl.Missing
     rows = db.execute(
         """SELECT event_id,revision,parser_version,retrieved_at,retired_at,outcome
            FROM ai_kb_revisions WHERE page_id=%s AND (%s::uuid IS NULL OR sequence <
@@ -2595,19 +2615,19 @@ def kb_revisions(db, owner, sid, pid, cursor, limit):
     return collection(rows, limit, "event_id")
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/jobs")
+@crawl_route("GET", "/sources/<uuid:sid>/jobs")
 @owned
 def kb_history(db, owner, sid, cursor, limit):
     return collection(kb_jobs.history(db, owner, sid, cursor, limit), limit, "job_id")
 
 
-@ai_agent_bp.get("/kb-url/jobs/<uuid:jid>")
+@crawl_route("GET", "/jobs/<uuid:jid>")
 @owned
 def kb_job(db, owner, jid, **kwargs):
     return serialize(kb_jobs.detail(db, owner, jid))
 
 
-@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/cancel")
+@crawl_route("POST", "/jobs/<uuid:jid>/cancel")
 @owned
 def cancel_kb_job(db, owner, jid):
     if request.get_data():
@@ -2615,13 +2635,13 @@ def cancel_kb_job(db, owner, jid):
     return serialize(kb_jobs.cancel(db, owner, jid))
 
 
-@ai_agent_bp.delete("/kb-url/sources/<uuid:sid>")
+@crawl_route("DELETE", "/sources/<uuid:sid>")
 @owned
 def archive_kb_source(db, owner, sid):
     match = re.fullmatch(r'"([1-9][0-9]{0,9})"', request.headers.get("If-Match", ""))
     if not match or int(match[1]) > 2147483647 or request.get_data():
         return error(400, "invalid_request", "Send the quoted source revision in If-Match.")
-    kb_url.change(db, owner, sid, int(match[1]), archive=True)
+    website_crawl.change(db, owner, sid, int(match[1]), archive=True)
     return {"archived": True, "documents_retained": True}
 
 
@@ -4251,10 +4271,10 @@ def requirement_handoff_view(db, owner, identifier, payload):
     return result, 200, {"Cache-Control": "private, no-store"}
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/website")
+@crawl_route("GET", "/sources/<uuid:sid>/website")
 @owned
 def website_settings(db, owner, sid, **kwargs):
-    scope = kb_url.scope(owner, kb_url.get(db, owner, sid))
+    scope = website_crawl.scope(owner, website_crawl.get(db, owner, sid))
     settings = kb_website.capabilities(scope, g.kb_config)
     previous = db.execute(
         """SELECT website FROM ai_kb_url_jobs WHERE owner_id=%s AND source_id=%s
@@ -4270,20 +4290,27 @@ def website_settings(db, owner, sid, **kwargs):
     return settings
 
 
+@crawl_route("POST", "/sources/<uuid:sid>/validate")
+@owned(schema=kb_website.ValidateSource)
+def website_validate(db, owner, sid, payload):
+    source = website_crawl.scope(owner, website_crawl.get(db, owner, sid))
+    return kb_website.validate_source(source, payload, g.kb_config)
+
+
 def website_receipt(jid):
-    return {"job_id": jid, "status_url": f"/api/ai-agent/kb-url/jobs/{jid}"}, 202
+    return {"job_id": jid, "status_url": f"/api/ai-agent/website-crawl/jobs/{jid}"}, 202
 
 
-@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/discover")
+@crawl_route("POST", "/sources/<uuid:sid>/discover")
 @owned(schema=kb_website.Discover)
 def website_discover(db, owner, sid, payload):
-    s = kb_url.scope(owner, kb_url.get(db, owner, sid))
+    s = website_crawl.scope(owner, website_crawl.get(db, owner, sid))
     return website_receipt(
         kb_website.discover(db, s, payload, request.headers.get("Idempotency-Key", ""), g.kb_config)
     )
 
 
-@ai_agent_bp.get("/kb-url/jobs/<uuid:jid>/inventory")
+@crawl_route("GET", "/jobs/<uuid:jid>/inventory")
 @owned
 def website_inventory(db, owner, jid, cursor, limit):
     kb_website.load(db, owner, jid, g.kb_config)
@@ -4300,7 +4327,7 @@ def website_inventory(db, owner, jid, cursor, limit):
     return {"items": rows[:limit], "next_cursor": token}
 
 
-@ai_agent_bp.get("/kb-url/jobs/<uuid:jid>/knowledge-pages")
+@crawl_route("GET", "/jobs/<uuid:jid>/knowledge-pages")
 @owned
 def website_knowledge_pages(db, owner, jid, cursor, limit):
     rows = kb_coverage.knowledge_pages(
@@ -4314,13 +4341,13 @@ def website_knowledge_pages(db, owner, jid, cursor, limit):
     return {"items": rows[:limit], "next_cursor": token}
 
 
-@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/selection")
+@crawl_route("POST", "/jobs/<uuid:jid>/selection")
 @owned(schema=kb_website.Selection)
 def website_preview(db, owner, jid, payload):
     return kb_website.select(db, owner, jid, payload, g.kb_config)
 
 
-@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/confirm")
+@crawl_route("POST", "/jobs/<uuid:jid>/confirm")
 @owned(schema=kb_website.Confirmation)
 def website_import(db, owner, jid, payload):
     return website_receipt(
@@ -4330,14 +4357,14 @@ def website_import(db, owner, jid, payload):
     )
 
 
-@ai_agent_bp.post("/kb-url/jobs/<uuid:jid>/control")
+@crawl_route("POST", "/jobs/<uuid:jid>/control")
 @owned(schema=kb_website.Control)
 def website_control(db, owner, jid, payload):
     return serialize(kb_website.control(db, owner, jid, payload.action, g.kb_config))
 
 
-@ai_agent_bp.get("/kb-url/policy")
-@ai_agent_bp.get("/kb-url/policy/audit")
+@crawl_route("GET", "/policy")
+@crawl_route("GET", "/policy/audit")
 @owned
 def policy_list(db, owner, cursor, limit):
     if current_app.config.get("AI_KB_POLICY") != "managed":
@@ -4350,7 +4377,7 @@ def policy_list(db, owner, cursor, limit):
     )
 
 
-@ai_agent_bp.post("/kb-url/policy")
+@crawl_route("POST", "/policy")
 @owned(schema=kb_policy.Proposal)
 def policy_request(db, owner, payload):
     return kb_policy.change(
@@ -4358,7 +4385,7 @@ def policy_request(db, owner, payload):
     )
 
 
-@ai_agent_bp.post("/kb-url/policy/<uuid:rid>")
+@crawl_route("POST", "/policy/<uuid:rid>")
 @owned(schema=kb_policy.Decision)
 def policy_decide(db, owner, payload, rid):
     return kb_policy.change(
@@ -4372,7 +4399,7 @@ def policy_decide(db, owner, payload, rid):
     )
 
 
-@ai_agent_bp.get("/kb-url/sources/<uuid:sid>/coverage")
+@crawl_route("GET", "/sources/<uuid:sid>/coverage")
 @owned
 def website_coverage(db, owner, sid, cursor, limit):
     result = kb_coverage.report(db, owner, sid, rag_options(), g.kb_config)
@@ -4386,13 +4413,13 @@ def website_coverage(db, owner, sid, cursor, limit):
     return result
 
 
-@ai_agent_bp.put("/kb-url/sources/<uuid:sid>/website-schedule")
+@crawl_route("PUT", "/sources/<uuid:sid>/website-schedule")
 @owned(schema=kb_coverage.Schedule)
 def website_schedule(db, owner, sid, payload):
     return kb_coverage.configure(db, owner, sid, payload, g.kb_config)
 
 
-@ai_agent_bp.post("/kb-url/sources/<uuid:sid>/retire")
+@crawl_route("POST", "/sources/<uuid:sid>/retire")
 @owned(schema=kb_coverage.Retirement)
 def website_retire(db, owner, sid, payload):
     return website_receipt(

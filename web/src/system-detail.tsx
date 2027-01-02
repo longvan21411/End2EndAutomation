@@ -87,7 +87,7 @@ export function SystemDetail({
         s.name.includes(query.trim().toLowerCase()),
     );
     const editable = profile.profile && profile.revision !== undefined;
-    if (role.id === "kb_url")
+    if (role.id === "website_crawl")
         return (
             <article className="agent-detail system-detail">
                 <div className="agent-heading">

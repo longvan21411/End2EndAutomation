@@ -15,9 +15,9 @@ from services.ai_agent.storage import (
     kb_coverage,
     kb_jobs,
     kb_policy,
-    kb_url,
     kb_website,
     management,
+    website_crawl,
 )
 from tests import test_research_urls
 from tests.test_ai_agent import BASE
@@ -70,7 +70,7 @@ class Recovery(unittest.TestCase):
             for path in migrations[60:68]:
                 db.execute(path.read_text())
                 db.execute("INSERT INTO ai_migrations(version) VALUES (%s)", (path.name,))
-            kb_url.create(
+            website_crawl.create(
                 db,
                 chat.principal(db, "alice"),
                 "one",
@@ -88,14 +88,16 @@ class Recovery(unittest.TestCase):
                 "test",
             )
             if os.getenv("KB_RECOVERY_BASE") == "060":
-                kb_url.create(
+                website_crawl.create(
                     db, owner, "one", test_research_urls.ROOT + "one", roots=test_research_urls.ROOT
                 )
-            self.assertEqual([r["name"] for r in kb_url.listing(db, owner, None, 10)], ["one"])
-            source = kb_url.create(
+            self.assertEqual(
+                [r["name"] for r in website_crawl.listing(db, owner, None, 10)], ["one"]
+            )
+            source = website_crawl.create(
                 db, owner, "two", test_research_urls.ROOT + "two", roots=test_research_urls.ROOT
             )
-        kb_url_id = source["id"]
+        website_crawl_id = source["id"]
         app.config.update(AI_AGENT_ADMINS="alice", AI_USER_AGENTS="")
         doc = self.confirm(self.preview()).json
         row = self.client.post(self.root, headers=ALICE, json={"name": "Recovery"}).json
@@ -110,7 +112,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(result.status_code, 200, result.text)
 
         self.fetch.return_value = b"<h1>Quartz compass calibration guide</h1>"
-        path = BASE + "/kb-url/sources/" + str(kb_url_id)
+        path = BASE + "/website-crawl/sources/" + str(website_crawl_id)
         preview = self.client.post(path + "/preview", headers=ALICE, json={"expected_revision": 1})
         doc = self.client.post(
             path + "/import",
@@ -132,7 +134,7 @@ class Recovery(unittest.TestCase):
         with database.connect(app.config["AI_DATABASE"]) as db, app.app_context():
             config = {**app.config, "AI_KB_WEBSITE": "1", "AI_KB_SYNC_INTERVALS": "60"}
             root = test_research_urls.ROOT
-            scope = kb_url.scope(owner, kb_url.get(db, owner, kb_url_id))
+            scope = website_crawl.scope(owner, website_crawl.get(db, owner, website_crawl_id))
             self.fetch.side_effect = None
             job = kb_website.discover(
                 db,
@@ -145,14 +147,15 @@ class Recovery(unittest.TestCase):
             kb_coverage.configure(
                 db,
                 owner,
-                kb_url_id,
+                website_crawl_id,
                 kb_coverage.Schedule(
                     inventory_id=job, generation=0, enabled=True, interval_minutes=60
                 ),
                 config,
             )
             db.execute(
-                "UPDATE ai_kb_website_sync SET next_due=now() WHERE source_id=%s", (kb_url_id,)
+                "UPDATE ai_kb_website_sync SET next_due=now() WHERE source_id=%s",
+                (website_crawl_id,),
             )
             self.assertTrue(kb_coverage.dispatch(db, config, {"alice"}))
             kb_policy.change(
@@ -257,15 +260,15 @@ class Recovery(unittest.TestCase):
                 WHERE occurrence IS NOT NULL""").fetchone()["stage"],
                 "ready",
             )
-            rows = kb_url.listing(db, owner, None, 10)
+            rows = website_crawl.listing(db, owner, None, 10)
             self.assertCountEqual([r["name"] for r in rows], ["one", "two"])
             self.assertEqual(
-                kb_url.change(
+                website_crawl.change(
                     db, owner, rows[0]["id"], 1, name="edited", roots=test_research_urls.ROOT
                 )["revision"],
                 2,
             )
-            self.assertEqual(kb_url.get(db, owner, rows[1]["id"]), rows[1])
+            self.assertEqual(website_crawl.get(db, owner, rows[1]["id"]), rows[1])
             self.assertEqual(management.directory(db, "")[self.profile.id][0], self.profile)
             versions = [r["version"] for r in db.execute("SELECT version FROM ai_migrations")]
             paths = Path(database.__file__).with_name("migrations").glob("*.sql")

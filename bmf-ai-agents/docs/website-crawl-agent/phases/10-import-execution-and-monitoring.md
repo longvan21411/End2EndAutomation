@@ -33,7 +33,7 @@ Also inspect [storage/database.py](../../../../services/ai_agent/storage/databas
 
 ## Backend requirements
 
-For a configured local stack run `docker compose --profile kb-url up -d --build kb-url-worker`. This starts the API and its stores, waits for API health after migrations and runs one supervised consumer. The API alone accepts jobs but leaves them queued. Keep both processes on the same user configuration, URL roots, chunk settings and storage. Recreate both after changing policy.
+For a configured local stack run `docker compose --profile website-crawl up -d --build website-crawl-worker`. This starts the API and its stores, waits for API health after migrations and runs one supervised consumer. The API alone accepts jobs but leaves them queued. Keep both processes on the same user configuration, URL roots, chunk settings and storage. Recreate both after changing policy.
 
 The worker renews its 60-second lease every 15 seconds within a ten-minute window. On shutdown it stops claiming work and has 90 seconds to finish. After forced termination a replacement can reclaim expired work up to three total attempts. Check source history before retrying. Terminal failures need another preview and confirmation.
 

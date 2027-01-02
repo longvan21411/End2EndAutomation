@@ -1,3 +1,4 @@
+import { NextStep, SavedKnowledge, useExpired } from "./crawl-guidance";
 import { WebsiteCoverage } from "./website-coverage";
 import { Network } from "lucide-react";
 import { KnowledgePages } from "./knowledge-pages";
@@ -14,8 +15,8 @@ type Props = {
     watch?: string;
     monitor: (id: string) => void;
 };
-const base = "/kb-url/jobs/";
-const names = {
+const base = "/website-crawl/jobs/";
+export const discoveryNames = {
     auto: "Automatic",
     links: "Internal links",
     llms: "llms.txt",
@@ -64,7 +65,7 @@ export function WebsiteWorkspace(props: Props) {
                 <KnowledgePages
                     key={row.id + ":" + row.revision}
                     api={props.api}
-                    source={"/kb-url/sources/" + row.id}
+                    source={"/website-crawl/sources/" + row.id}
                     watch={props.watch}
                     monitor={props.monitor}
                 />
@@ -79,16 +80,26 @@ export function WebsiteWorkspace(props: Props) {
     );
 }
 
-function WebsiteSource({
+export type SetupFlow = {
+    step: number;
+    caps: WebsiteCapabilities;
+    method: string;
+    advance: (step: number) => void;
+    onSaving: (value: boolean) => void;
+};
+export function WebsiteSource({
     api,
     row,
     view,
     watch,
     job,
     monitor,
-}: Props & { row: Source }) {
-    const source = "/kb-url/sources/" + row.id;
-    const [caps, setCaps] = useState<WebsiteCapabilities>();
+    setup,
+}: Omit<Props, "rows" | "initialSource"> & { row: Source; setup?: SetupFlow }) {
+    const source = "/website-crawl/sources/" + row.id;
+    const [caps, setCaps] = useState<WebsiteCapabilities | undefined>(
+        setup?.caps,
+    );
     const [history, setHistory] = useState<ImportJob[]>([]);
     const [past, setPast] = useState<ImportJob>();
     const [pages, setPages] = useState<WebsitePage[]>([]);
@@ -102,21 +113,25 @@ function WebsiteSource({
     const [offset, move] = useState(0);
     const [error, fail] = useState("");
     const [busy, setBusy] = useState(false);
-    const [directory, setDirectory] = useState("");
-    const [method, setMethod] = useState("auto");
+    const [directory, setDirectory] = useState(
+        setup?.caps.saved?.directory ?? setup?.caps.root ?? "",
+    );
+    const [method, setMethod] = useState(setup?.method ?? "auto");
     const key = useRef("");
     const retryUrls = useRef<string[]>([]);
     const heading = useRef<HTMLHeadingElement>(null);
     const current = job?.source_id === row.id && job.website ? job : undefined;
-    const run = past ?? current ?? history[0];
+    const run = setup?.step === 4 ? undefined : (past ?? current ?? history[0]);
     const id = run?.job_id;
     const terminal = run && !active(run);
+    const expired = useExpired(preview?.expires_at);
     const selectable = run?.state === "succeeded" && !run.inventory_id;
     function invalidate() {
         review(undefined);
         key.current = "";
     }
     useEffect(() => {
+        if (setup) return;
         let alive = true;
         Promise.all([
             api.request<WebsiteCapabilities>(source + "/website"),
@@ -149,7 +164,7 @@ function WebsiteSource({
         invalidate();
         move(0);
         search("");
-        if (id && terminal)
+        if (id && terminal && !(setup && run?.inventory_id))
             api.list<WebsitePage>(base + id + "/inventory")
                 .then((items) => {
                     if (alive) {
@@ -181,6 +196,7 @@ function WebsiteSource({
     async function perform(fn: () => Promise<void>) {
         if (busy) return;
         setBusy(true);
+        setup?.onSaving(true);
         fail("");
         try {
             await fn();
@@ -189,7 +205,8 @@ function WebsiteSource({
                 invalidate();
                 if (id) monitor(id);
                 fail(
-                    "Check permissions and limits, then refresh the selection.",
+                    e.message +
+                        " Check the approved directory and limits before retrying.",
                 );
             } else
                 fail(
@@ -197,6 +214,7 @@ function WebsiteSource({
                 );
         } finally {
             setBusy(false);
+            setup?.onSaving(false);
         }
     }
     async function start(path: string, payload: object) {
@@ -210,6 +228,7 @@ function WebsiteSource({
         invalidate();
         setPast(undefined);
         monitor(receipt.job_id);
+        setup?.advance(path.endsWith("/discover") ? 5 : 6);
     }
     function discover(form: HTMLFormElement) {
         const data = new FormData(form);
@@ -220,14 +239,18 @@ function WebsiteSource({
                 .filter(Boolean);
         const include = prefixes("include"),
             exclude = prefixes("exclude");
+        if (directoryIssue) {
+            fail(directoryIssue);
+            return;
+        }
         if (
-            !directory.startsWith(caps!.root) ||
-            !row.url.startsWith(directory) ||
-            !directory.endsWith("/") ||
-            [...include, ...exclude].some((p) => !p.startsWith(directory))
+            [...include, ...exclude].some(
+                (prefix) => !prefix.startsWith(directory),
+            )
         ) {
             fail(
-                "Use an approved directory containing the seed and full HTTPS prefixes inside it.",
+                "Include and exclude prefixes must be full URLs starting with " +
+                    directory,
             );
             return;
         }
@@ -256,6 +279,81 @@ function WebsiteSource({
         select([...new Set(ids)]);
         invalidate();
     }
+    const directoryIssue = !directory
+        ? "Enter the content directory."
+        : !directory.endsWith("/")
+          ? "End the content directory with a slash (/)."
+          : caps && !directory.startsWith(caps.root)
+            ? "Choose a directory under " + caps.root
+            : !row.url.startsWith(directory)
+              ? "The content directory must contain the source URL. Try " +
+                caps?.root
+              : "";
+    const indexed = run?.state === "succeeded" && !!run.inventory_id;
+    function guidance(): [number, string] {
+        if (!row.allowed)
+            return [
+                0,
+                "Request access to the source directory before discovery.",
+            ];
+        if (watch && !current)
+            return [
+                0,
+                "A job is in progress. Wait for it to finish before starting discovery.",
+            ];
+        if (run && !terminal)
+            return [
+                run.inventory_id ? 2 : 0,
+                run.stage === "paused"
+                    ? "Choose Resume to continue the paused job."
+                    : !watch
+                      ? "Choose Reconnect to check the running job."
+                      : run.inventory_id
+                        ? "Saving selected pages. Knowledge will appear after indexing."
+                        : "Discovering pages. Wait for the eligible pages before selecting.",
+            ];
+        if (indexed)
+            return [
+                3,
+                "Check the saved points below. Open Knowledge Pages to check individual results and any skipped pages.",
+            ];
+        if (directoryIssue) return [0, directoryIssue];
+        if (!run)
+            return [
+                0,
+                "Check the directory and limits, then choose Authorize discovery. Discovery finds pages without importing them.",
+            ];
+        if (!selectable)
+            return [
+                0,
+                "Review the run results and retry failed pages or authorize discovery again.",
+            ];
+        if (run.exclusions.no_eligible_pages)
+            return [
+                0,
+                "Check the source and exclusions, then run discovery again.",
+            ];
+        if (!choice.length)
+            return [
+                1,
+                "Select at least one eligible page below to enable Preview selection.",
+            ];
+        if (expired)
+            return [
+                1,
+                "Selection expired. Choose Preview selection again before confirming.",
+            ];
+        if (!preview)
+            return [
+                1,
+                "Choose Preview selection to review the selected pages.",
+            ];
+        return [
+            2,
+            "Choose Confirm selected pages to start indexing. Changing the selection requires another preview.",
+        ];
+    }
+    const [step, hint] = guidance();
     if (view === "Settings")
         return (
             <>
@@ -270,7 +368,7 @@ function WebsiteSource({
         );
     return (
         <>
-            {view === "Website Crawl" && (
+            {!setup && view === "Website Crawl" && (
                 <WebsiteCoverage
                     api={api}
                     source={source}
@@ -302,10 +400,28 @@ function WebsiteSource({
                     ))}
                 </div>
             )}
+            {!setup && view === "Website Crawl" && caps && (
+                <NextStep
+                    steps={[
+                        "Discover",
+                        "Select pages",
+                        "Confirm",
+                        "Knowledge base",
+                    ]}
+                    step={step}
+                    hint={hint}
+                />
+            )}
             {caps && (
                 <form
-                    hidden={view !== "Website Crawl"}
-                    onChange={invalidate}
+                    hidden={
+                        view !== "Website Crawl" ||
+                        (!!setup && setup.step !== 4)
+                    }
+                    onChange={() => {
+                        invalidate();
+                        fail("");
+                    }}
                     onSubmit={(e) => {
                         e.preventDefault();
                         discover(e.currentTarget);
@@ -328,7 +444,7 @@ function WebsiteSource({
                                     ) as HTMLInputElement;
                                     input.value = String(caps.limits[field]);
                                 }
-                                setMethod("auto");
+                                if (!setup) setMethod("auto");
                                 invalidate();
                             }}
                         >
@@ -340,19 +456,31 @@ function WebsiteSource({
                             <input
                                 required
                                 type="url"
+                                aria-invalid={!!directoryIssue}
+                                aria-describedby="kb-directory-help"
                                 value={directory}
                                 onChange={(e) => setDirectory(e.target.value)}
                             />
                         </label>
+                        <small
+                            id="kb-directory-help"
+                            className={
+                                directoryIssue ? "kb-warning" : undefined
+                            }
+                        >
+                            {directoryIssue ||
+                                "Required. Use a directory ending in / that contains the source URL."}
+                        </small>
                         <label>
                             Discovery method
                             <select
+                                disabled={!!setup}
                                 value={method}
                                 onChange={(e) => setMethod(e.target.value)}
                             >
                                 {caps.methods.map((m) => (
                                     <option key={m} value={m}>
-                                        {names[m]}
+                                        {discoveryNames[m]}
                                     </option>
                                 ))}
                             </select>
@@ -399,7 +527,9 @@ function WebsiteSource({
                                 </label>
                             ),
                         )}
-                        <button>Authorize discovery</button>
+                        <button className={setup ? "primary" : undefined}>
+                            Authorize discovery
+                        </button>
                     </fieldset>
                 </form>
             )}
@@ -499,6 +629,7 @@ function WebsiteSource({
                                                 )
                                                 .map((p) => p.url);
                                             setPast(discovery);
+                                            setup?.advance(5);
                                         })
                                     }
                                 >
@@ -542,106 +673,149 @@ function WebsiteSource({
                     </div>
                 </section>
             )}
+            {!setup && view === "Website Crawl" && indexed && !watch && (
+                <SavedKnowledge api={api} source={source} key={run?.job_id} />
+            )}
+            {setup && run && !terminal && <p aria-live="polite">{hint}</p>}
+            {setup && run && terminal && !selectable && !indexed && (
+                <p role="alert">
+                    This run did not finish. Return to crawl settings to retry.
+                </p>
+            )}
+            {setup && indexed && !watch && (
+                <button className="primary" onClick={() => setup.advance(7)}>
+                    Verify saved knowledge
+                </button>
+            )}
             {pages.length > 0 && (
                 <>
-                    <label>
-                        Search inventory
-                        <input
-                            type="search"
-                            value={query}
-                            onChange={(e) => {
-                                search(e.target.value);
-                                move(0);
-                            }}
-                        />
-                    </label>
-                    {selectable && (
+                    <div hidden={setup?.step === 6}>
+                        <label>
+                            Search inventory
+                            <input
+                                type="search"
+                                value={query}
+                                onChange={(e) => {
+                                    search(e.target.value);
+                                    move(0);
+                                }}
+                            />
+                        </label>
+                        {selectable && (
+                            <div className="agent-actions">
+                                <button
+                                    onClick={() =>
+                                        update([
+                                            ...choice,
+                                            ...eligible(visible),
+                                        ])
+                                    }
+                                >
+                                    Select current page
+                                </button>
+                                <button onClick={() => update(eligible(pages))}>
+                                    Select all eligible
+                                </button>
+                                <button onClick={() => update([])}>
+                                    Clear selection
+                                </button>
+                            </div>
+                        )}
+                        <ul>
+                            {visible.map((p) => (
+                                <li key={p.position}>
+                                    <label>
+                                        {selectable &&
+                                            p.outcome === "eligible" && (
+                                                <input
+                                                    type="checkbox"
+                                                    checked={choice.includes(
+                                                        p.position,
+                                                    )}
+                                                    onChange={(e) =>
+                                                        update(
+                                                            e.target.checked
+                                                                ? [
+                                                                      ...choice,
+                                                                      p.position,
+                                                                  ]
+                                                                : choice.filter(
+                                                                      (v) =>
+                                                                          v !==
+                                                                          p.position,
+                                                                  ),
+                                                        )
+                                                    }
+                                                />
+                                            )}
+                                        {p.url}
+                                    </label>
+                                    <small>
+                                        {p.outcome} · {p.via} · depth {p.depth}{" "}
+                                        {p.parent && "from " + p.parent}
+                                    </small>
+                                </li>
+                            ))}
+                        </ul>
                         <div className="agent-actions">
                             <button
-                                onClick={() =>
-                                    update([...choice, ...eligible(visible)])
-                                }
+                                disabled={!offset}
+                                onClick={() => move(offset - 5)}
                             >
-                                Select current page
+                                Previous
                             </button>
-                            <button onClick={() => update(eligible(pages))}>
-                                Select all eligible
-                            </button>
-                            <button onClick={() => update([])}>
-                                Clear selection
+                            {matches.length} results
+                            <button
+                                disabled={offset + 5 >= matches.length}
+                                onClick={() => move(offset + 5)}
+                            >
+                                Next
                             </button>
                         </div>
-                    )}
-                    <ul>
-                        {visible.map((p) => (
-                            <li key={p.position}>
-                                <label>
-                                    {selectable && p.outcome === "eligible" && (
-                                        <input
-                                            type="checkbox"
-                                            checked={choice.includes(
-                                                p.position,
-                                            )}
-                                            onChange={(e) =>
-                                                update(
-                                                    e.target.checked
-                                                        ? [
-                                                              ...choice,
-                                                              p.position,
-                                                          ]
-                                                        : choice.filter(
-                                                              (v) =>
-                                                                  v !==
-                                                                  p.position,
-                                                          ),
-                                                )
-                                            }
-                                        />
-                                    )}
-                                    {p.url}
-                                </label>
-                                <small>
-                                    {p.outcome} · {p.via} · depth {p.depth}{" "}
-                                    {p.parent && "from " + p.parent}
-                                </small>
-                            </li>
-                        ))}
-                    </ul>
-                    <div className="agent-actions">
-                        <button
-                            disabled={!offset}
-                            onClick={() => move(offset - 5)}
-                        >
-                            Previous
-                        </button>
-                        {matches.length} results
-                        <button
-                            disabled={offset + 5 >= matches.length}
-                            onClick={() => move(offset + 5)}
-                        >
-                            Next
-                        </button>
                     </div>
                     {selectable && (
                         <>
-                            <p aria-live="polite">{choice.length} selected</p>
+                            {setup?.step === 6 && preview && (
+                                <>
+                                    <h4>Pages to import ({choice.length})</h4>
+                                    <ul className="setup-review">
+                                        {pages
+                                            .filter((p) =>
+                                                choice.includes(p.position),
+                                            )
+                                            .map((p) => (
+                                                <li key={p.position}>
+                                                    {p.url}
+                                                </li>
+                                            ))}
+                                    </ul>
+                                </>
+                            )}
+                            <p aria-live="polite">
+                                {choice.length} selected · {hint}
+                            </p>
                             <button
+                                className={setup ? "primary" : undefined}
+                                hidden={
+                                    setup?.step === 6 && !!preview && !expired
+                                }
                                 disabled={!choice.length || busy || !!watch}
                                 onClick={() =>
-                                    void perform(async () =>
+                                    void perform(async () => {
                                         review(
                                             await api.request(
                                                 base + id + "/selection",
                                                 "POST",
                                                 { positions: choice },
                                             ),
-                                        ),
-                                    )
+                                        );
+                                        setup?.advance(6);
+                                    })
                                 }
                             >
                                 Preview selection
                             </button>
-                            {preview && (
+                            {preview && (!setup || setup.step === 6) && (
                                 <>
                                     <p>
                                         Approval expires{" "}
@@ -650,7 +824,10 @@ function WebsiteSource({
                                         ).toLocaleString()}
                                     </p>
                                     <button
-                                        disabled={busy || !!watch}
+                                        className={
+                                            setup ? "primary" : undefined
+                                        }
+                                        disabled={busy || !!watch || expired}
                                         onClick={() =>
                                             void perform(() =>
                                                 start(base + id + "/confirm", {

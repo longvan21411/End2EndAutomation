@@ -4,7 +4,7 @@ Static inspection at `0c270cb` for planning only. Phase 01 remains open. No runt
 
 | Existing evidence | Reuse and gap to investigate |
 |---|---|
-| [System map](../../../services/ai_agent/agents/skills.py), agents/registry.py, agents/system/research.py | SYSTEM reserves role IDs. Research exposes retrieval skills. Check collisions with stored profiles named kb_url before reserving it. Ensure management operations cannot become planner actions. |
+| [System map](../../../services/ai_agent/agents/skills.py), agents/registry.py, agents/system/research.py | SYSTEM reserves role IDs. Research exposes retrieval skills. Check collisions with stored profiles named website_crawl before reserving it. Ensure management operations cannot become planner actions. |
 | [Routes](../../../services/ai_agent/routes.py), web/src/research-collections.tsx and web/src/agents.tsx | Research already accepts a specific URL from the UI. Reuse preview, import, discovery and collection controls. Add a durable source list and System Agent entry. |
 | storage/research_urls.py, rag/url_fetch.py, config.py, compose.yaml at root | AI_RESEARCH_URL_ROOTS approves HTTPS directories. Empty disables public import. Worker checks DNS, TLS and content type, limits input to 2 MiB and refuses redirects. Discovery lists candidates only. Confirm actual runtime policy without printing values. |
 | storage/migrations/056 through 060, storage/research.py | Private collections, revision pins, profile configuration bindings, one pending preview per owner and document schedules exist. Multiple saved sources need independent settings even when a preview is replaced. |
@@ -12,7 +12,7 @@ Static inspection at `0c270cb` for planning only. Phase 01 remains open. No runt
 | rag/ingest.py, rag/embeddings.py, rag/retrieve.py, reconcile_documents.py | Inspect original files, vector cleanup and failed replacement behavior. Reuse the document lifecycle instead of maintaining a second vector index. |
 | storage/confluence.py, storage/sharepoint.py, storage/research_sync.py, sync_research.py | Subject-specific connectors and an externally triggered worker exist. Check withdrawal, which can remove documents, and stale pins after replacement. Avoid competing schedules. |
 
-The [Research register](../research-agent/IMPLEMENTATION_STATUS.md) reports fixture coverage for enterprise connectors and synchronization. Its results cannot establish KB URL readiness. Compare [agent groups](../AGENT_GROUPS.md) and [CFW procedures](../cfw-agent/MASTER_PROMPT.md) for permission and evidence conventions.
+The [Research register](../research-agent/IMPLEMENTATION_STATUS.md) reports fixture coverage for enterprise connectors and synchronization. Its results cannot establish Website Crawl readiness. Compare [agent groups](../AGENT_GROUPS.md) and [CFW procedures](../cfw-agent/MASTER_PROMPT.md) for permission and evidence conventions.
 
 ## Phase 01 evidence to collect
 
@@ -39,11 +39,11 @@ The expanded Registry selection in [evaluation](EVALUATION.md) ran 18 tests with
 
 ## Phase 01 baseline at 0c270cb
 
-2027-01-01. Inspected the original checkout with pre-existing AGENTS.md edits and the untracked KB URL package. Used disposable accounts, generated database credentials, temporary originals and the test runner's isolated PostgreSQL and Chroma volumes. No deployed profile or private publisher was queried.
+2027-01-01. Inspected the original checkout with pre-existing AGENTS.md edits and the untracked Website Crawl package. Used disposable accounts, generated database credentials, temporary originals and the test runner's isolated PostgreSQL and Chroma volumes. No deployed profile or private publisher was queried.
 
 | Trace and observed evidence | Decision and responsible phase |
 |---|---|
-| SYSTEM has 15 workflow roles. TeamTests.test_contracts passes. No kb_url role or profile in checked-in services or fixtures. Both UI headings append Agent. | 02 reserves the ID, partitions management from workflow, excludes grants and uses KB URL as module name. Check deployment-defined collisions before rollout. |
+| SYSTEM has 15 workflow roles. TeamTests.test_contracts passes. No website_crawl role or profile in checked-in services or fixtures. Both UI headings append Agent. | 02 reserves the ID, partitions management from workflow, excludes grants and uses Website Crawl as module name. Check deployment-defined collisions before rollout. |
 | Migrations 002 and 056–060 establish owner/hash uniqueness, pinned membership, assignment versions, owner-keyed preview and per-document schedule. Head 060 at audit. | 03 adds private source/page state without modifying original keys. 15 retains a conflict for different origins. |
 | system-detail.tsx opens ResearchCollections. Public preview sends url, wiki sends page_id, library sends path. Confirmation carries preview_id only. | 04–05 add independent configuration CRUD and UI. 14 translates enterprise addresses only within connector scope. |
 | owned resolves the account. approved_root and PublicHTTPS limit destination and transport. URL tests include rejected addresses, oversize responses, discovery and scope. | 06 validates before save without connecting. 07 must separate preview purposes before either confirmation path can index. 13 controls traversal. |

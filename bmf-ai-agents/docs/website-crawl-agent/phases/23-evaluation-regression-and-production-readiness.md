@@ -16,7 +16,7 @@ Keep the evaluation harness isolated from production. Version a deterministic ge
 
 ## Relevant files
 
-Use `scripts/{check-ai-rag.sh,check-ai-release.sh,kb-url-status.sql,kb-url-quiesce.sql}`, `tests/{test_kb_url,test_research_recovery,test_research_collections,release_fixture,web_fixture}.py`, `web/tests/{workspace,recovery}.spec.ts`, `compose.yaml`, `services/ai_agent/{run_kb_url,sync_research,reconcile_documents}.py` and the existing operations and evaluation guides.
+Use `scripts/{check-ai-rag.sh,check-ai-release.sh,website-crawl-status.sql,website-crawl-quiesce.sql}`, `tests/{test_website_crawl,test_research_recovery,test_research_collections,release_fixture,web_fixture}.py`, `web/tests/{workspace,recovery}.spec.ts`, `compose.yaml`, `services/ai_agent/{run_website_crawl,sync_research,reconcile_documents}.py` and the existing operations and evaluation guides.
 
 ## Backend
 

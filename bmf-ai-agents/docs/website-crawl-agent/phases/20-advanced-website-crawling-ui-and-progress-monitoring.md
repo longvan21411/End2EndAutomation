@@ -40,7 +40,7 @@ Render titles, URLs and errors as inert text. Never load publisher assets during
 
 ## Automated tests
 
-Run the web build and `RUN_AI_WEB=1 AI_WEB_GREP='KB URL|Research collections' bash scripts/check-ai-rag.sh`. Extend the fixture for multiple inventory pages, stale selection, double confirmation, out-of-order responses, keyboard navigation, mobile width, lost connection, revoked access and account switching. Ensure new test names match the filter and verify discovery counts.
+Run the web build and `RUN_AI_WEB=1 AI_WEB_GREP='Website Crawl|Research collections' bash scripts/check-ai-rag.sh`. Extend the fixture for multiple inventory pages, stale selection, double confirmation, out-of-order responses, keyboard navigation, mobile width, lost connection, revoked access and account switching. Ensure new test names match the filter and verify discovery counts.
 
 ## Manual verification
 

@@ -19,7 +19,18 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class InvalidDocument(ValueError):
-    pass
+    message = "Check file content, format and extraction limits."
+
+
+class HTMLDepthExceeded(InvalidDocument):
+    message = (
+        f"HTML nesting exceeds the {requirement_parser.MAX_DEPTH}-level limit. "
+        "Try a simpler page or a Markdown version."
+    )
+
+
+class EmptyHTML(InvalidDocument):
+    message = "No readable text in the static HTML. Try a Markdown version or a text file."
 
 
 class Unavailable(Exception):
@@ -102,6 +113,10 @@ def run_parser(kind, data):
             env={},
             timeout=requirement_parser.SECONDS + 2,
         )
+        if kind == "html" and proc.returncode == 3:
+            raise HTMLDepthExceeded
+        if kind == "html" and proc.returncode == 4:
+            raise EmptyHTML
         if proc.returncode == 2:
             raise InvalidDocument
         if proc.returncode or len(proc.stdout) > requirement_parser.MAX_OUTPUT:

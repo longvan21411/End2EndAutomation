@@ -39,7 +39,13 @@ export function WebsiteCoverage({
     source,
     watch,
     monitor,
+    setupInventory,
+    onSchedule,
+    onSaving,
 }: {
+    onSaving?: (value: boolean) => void;
+    setupInventory?: string;
+    onSchedule?: (enabled: boolean) => void;
     api: Api;
     source: string;
     watch?: string;
@@ -60,6 +66,7 @@ export function WebsiteCoverage({
             .then((r) => {
                 if (alive) {
                     set(r);
+                    onSchedule?.(!!r.schedule?.next_due);
                     fail("");
                 }
             })
@@ -76,6 +83,7 @@ export function WebsiteCoverage({
     async function change(enabled: boolean, form?: FormData) {
         if (!report || busy) return;
         wait(true);
+        onSaving?.(true);
         try {
             await api.request(source + "/website-schedule", "PUT", {
                 enabled,
@@ -88,18 +96,20 @@ export function WebsiteCoverage({
                 add_pages: !!form?.has("add"),
                 replace_pages: !!form?.has("replace"),
             });
+            onSchedule?.(enabled);
             refresh((v) => v + 1);
         } catch {
             fail(
                 "Schedule unchanged. Refresh coverage and check for an existing page schedule.",
             );
         } finally {
+            onSaving?.(false);
             wait(false);
         }
     }
     const schedule = report?.schedule;
     return (
-        <details>
+        <details open={setupInventory ? true : undefined}>
             <summary>Knowledge coverage and schedule</summary>
             <button
                 onClick={() => {
@@ -152,6 +162,8 @@ export function WebsiteCoverage({
                         </>
                     ) : (
                         report.inventory_id &&
+                        (!setupInventory ||
+                            setupInventory === report.inventory_id) &&
                         !!report.intervals.length && (
                             <form
                                 onSubmit={(e) => {
@@ -194,6 +206,16 @@ export function WebsiteCoverage({
                             </form>
                         )
                     )}
+                    {setupInventory &&
+                        !schedule?.next_due &&
+                        (setupInventory !== report.inventory_id ||
+                            !report.intervals.length) && (
+                            <p>
+                                Scheduling needs a complete discovery for this
+                                run and an approved interval. Finish without
+                                scheduling or run discovery again.
+                            </p>
+                        )}
                     <ul>
                         {report.items.map((item) => (
                             <li key={item.url}>

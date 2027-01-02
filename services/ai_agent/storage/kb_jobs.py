@@ -6,7 +6,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from ..rag import ingest
-from . import chat, database, kb_policy, kb_url, research_urls
+from . import chat, database, kb_policy, research_urls, website_crawl
 
 FIELDS = """job_id,source_id,state,stage,attempts,error_code,document_id,revision,
  chunk_count,created_at,updated_at,crawl,reads,charged_bytes,exclusions,
@@ -33,10 +33,10 @@ def enqueue(db, owner, sid, payload, key, config):
                 prior["preview_id"],
             ):
                 raise chat.Conflict
-            current = kb_url.acquisition(db, owner, sid, payload, config)
+            current = website_crawl.acquisition(db, owner, sid, payload, config)
             current.authorize_source(db)
             return prior["job_id"]
-        action = kb_url.acquisition(db, owner, sid, payload, config)
+        action = website_crawl.acquisition(db, owner, sid, payload, config)
         row = action.pending(db)
         action.check(db, row["document_id"], lock=True)
         jid = db.execute(
@@ -61,7 +61,7 @@ def enqueue(db, owner, sid, payload, key, config):
 
 
 def history(db, owner, sid, cursor, limit):
-    kb_url.get(db, owner, sid)
+    website_crawl.get(db, owner, sid)
     return db.execute(
         f"""SELECT {FIELDS} FROM ai_kb_url_jobs WHERE owner_id=%s AND source_id=%s
         AND (%s::uuid IS NULL OR (created_at,job_id)<(
@@ -82,7 +82,7 @@ def detail(db, owner, jid):
         (owner, jid),
     ).fetchone()
     if not row:
-        raise kb_url.Missing
+        raise website_crawl.Missing
     if row["website"]:
         row["actions"] = (
             ["resume" if row["stage"] == "paused" else "pause", "cancel"]
@@ -175,7 +175,7 @@ def renew(config, job, stop):
             return  # Losing renewal never grants permission to commit.
 
 
-class Job(kb_url.Acquisition):
+class Job(website_crawl.Acquisition):
     def authorize(self, db):
         from ..routes import configured_users
 
@@ -211,7 +211,9 @@ class Job(kb_url.Acquisition):
 
 def execute(db, config, job):
     config = kb_policy.effective(db, config)
-    s = kb_url.scope(job["owner_id"], kb_url.get(db, job["owner_id"], job["source_id"]))
+    s = website_crawl.scope(
+        job["owner_id"], website_crawl.get(db, job["owner_id"], job["source_id"])
+    )
     if s.revision != job["source_revision"]:
         raise chat.Conflict
     if job["website"]:
@@ -260,11 +262,11 @@ def run_one(config, *, on_claim=None):
             fail(db, job, "fetch_timeout", True)
         except research_urls.FetchError:
             fail(db, job, "fetch_failed", True)
-        except (kb_url.Missing, research_urls.Denied):
+        except (website_crawl.Missing, research_urls.Denied):
             fail(db, job, "access_denied")
-        except kb_url.PreviewExpired:
+        except website_crawl.PreviewExpired:
             fail(db, job, "preview_expired")
-        except kb_url.Duplicate:
+        except website_crawl.Duplicate:
             fail(db, job, "duplicate_content")
         except chat.Conflict:
             fail(db, job, "preview_changed")

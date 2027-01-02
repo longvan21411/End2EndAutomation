@@ -1,13 +1,13 @@
 # Proposed architecture
 
-[Inventory](AUDIT.md) distinguishes existing modules from proposed work. The internal role `kb_url` owns acquisition and lifecycle operations. Research remains the retrieval path. Source management requires explicit authenticated UI actions or a previously authorized schedule. The role has no chat-triggered network operations.
+[Inventory](AUDIT.md) distinguishes existing modules from proposed work. The internal role `website_crawl` owns acquisition and lifecycle operations. Research remains the retrieval path. Source management requires explicit authenticated UI actions or a previously authorized schedule. The role has no chat-triggered network operations.
 
 ## Components
 
 ```mermaid
 flowchart LR
   UI[System Agent source panel] --> API[Flask routes and schemas]
-  API --> KB[kb_url service]
+  API --> KB[website_crawl service]
   KB --> SQL[(PostgreSQL)]
   KB --> Jobs[Durable job worker]
   Jobs --> Policy[Policy and connector checks]
@@ -26,7 +26,7 @@ flowchart LR
 sequenceDiagram
   actor Owner
   participant UI
-  participant KB as kb_url
+  participant KB as website_crawl
   participant Reader as Approved reader
   participant Store as Document pipeline
   Owner->>UI: Enter URL and request preview
@@ -105,7 +105,7 @@ See [security](SECURITY.md), [API](API_DESIGN.md) and [data model](DATA_MODEL.md
 
 ## System role and authority
 
-Reserve `kb_url` in SYSTEM with explicit NAME, module description, VERSION, DEPENDENCIES and empty SKILLS. Keep operation descriptions in management metadata outside the grantable skill catalog. Introduce a small explicit management-only role set. Require the disjoint union of that set and workflow step roles to equal SYSTEM and require every management-only role to have zero grants. Keep the existing workflow graph unchanged. Report source jobs separately from model turns, token usage and workflow execution counts.
+Reserve `website_crawl` in SYSTEM with explicit NAME, module description, VERSION, DEPENDENCIES and empty SKILLS. Keep operation descriptions in management metadata outside the grantable skill catalog. Introduce a small explicit management-only role set. Require the disjoint union of that set and workflow step roles to equal SYSTEM and require every management-only role to have zero grants. Keep the existing workflow graph unchanged. Report source jobs separately from model turns, token usage and workflow execution counts.
 
 Source ownership belongs to the authenticated individual. Expose owner controls to eligible individuals even when profile editing is disabled. Restrict assignment and use of assigned collection pins to the existing admin path. A User Agent operates in the caller's permission context. Other accounts need independent rights. Providing shared cross-account access would require a separate authorization design.
 

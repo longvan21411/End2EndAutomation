@@ -1,10 +1,10 @@
-# KB URL Agent requirements
+# Website Crawl Agent requirements
 
-The owner supplies a URL through Agent Management → System Agents → KB URL Agent → Knowledge Sources. Saving validates configuration. Preview and explicit import authorize the initial acquisition. Processing proceeds automatically after confirmation. An approved schedule may subsequently refresh without a new click. Chat reads stored evidence.
+The owner supplies a URL through Agent Management → System Agents → Website Crawl Agent → Knowledge Sources. Saving validates configuration. Preview and explicit import authorize the initial acquisition. Processing proceeds automatically after confirmation. An approved schedule may subsequently refresh without a new click. Chat reads stored evidence.
 
 | ID | Required outcome | Phases |
 |---|---|---|
-| R01–02 | Register KB URL Agent under System Agents with reserved role `kb_url`. | 02 |
+| R01–02 | Register Website Crawl Agent under System Agents with reserved role `website_crawl`. | 02 |
 | R03–05 | Send the entered URL in a typed API body. Adding a page within policy requires no code or deployment edit. | 04–07 |
 | R06 | Manage independent sources with separate state, settings and history. | 03–05, 10 |
 | R07 | Fetch, extract, clean, chunk and index after approval. | 07–10 |

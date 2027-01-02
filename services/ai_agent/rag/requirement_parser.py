@@ -323,7 +323,15 @@ def workbook(parts, out):
                 out.add(value, locator)
 
 
-HTML_VERSION = "html-2"
+HTML_VERSION = "html-3"
+
+
+class HTMLDepthExceeded(ValueError):
+    pass
+
+
+class EmptyHTML(ValueError):
+    pass
 
 
 class PageText(HTMLParser):
@@ -361,6 +369,32 @@ class PageText(HTMLParser):
         "embed",
         "param",
         "track",
+    }
+
+    # HTMLParser emits no end event for omitted end tags. Only close known
+    # optional elements, keeping enclosing navigation and hidden regions intact.
+    implied_by_start = {
+        "li": {"li"},
+        "dt": {"dt", "dd"},
+        "dd": {"dt", "dd"},
+        "option": {"option"},
+        "td": {"td", "th"},
+        "th": {"td", "th"},
+        "tr": {"td", "th", "tr"},
+        "p": {"p"},
+    }
+    optional_children = {
+        "ul": {"li"},
+        "ol": {"li"},
+        "menu": {"li"},
+        "dl": {"dt", "dd"},
+        "select": {"option"},
+        "optgroup": {"option"},
+        "tr": {"td", "th"},
+        "tbody": {"td", "th", "tr"},
+        "thead": {"td", "th", "tr"},
+        "tfoot": {"td", "th", "tr"},
+        "table": {"td", "th", "tr", "tbody", "thead", "tfoot"},
     }
 
     def __init__(self, out):
@@ -406,6 +440,8 @@ class PageText(HTMLParser):
             )
 
     def handle_starttag(self, tag, attrs):
+        while self.hidden and self.hidden[-1] in self.implied_by_start.get(tag, ()):
+            self.hidden.pop()
         attrs = dict(attrs)
         if (
             self.hidden
@@ -415,7 +451,8 @@ class PageText(HTMLParser):
             or attrs.get("role") in ("navigation", "banner", "advertisement")
         ):
             if tag not in self.void:
-                require(len(self.hidden) < MAX_DEPTH)
+                if len(self.hidden) >= MAX_DEPTH:
+                    raise HTMLDepthExceeded
                 self.hidden.append(tag)
             return
         if self.pre:
@@ -431,7 +468,8 @@ class PageText(HTMLParser):
         elif tag in self.blocks:
             self.line()
         if tag in ("ol", "ul"):
-            require(len(self.lists) < MAX_DEPTH)
+            if len(self.lists) >= MAX_DEPTH:
+                raise HTMLDepthExceeded
             self.lists.append(0 if tag == "ol" else None)
         if tag == "li":
             if self.lists and self.lists[-1] is not None:
@@ -447,6 +485,8 @@ class PageText(HTMLParser):
             self.cells += 1
 
     def handle_endtag(self, tag):
+        while self.hidden and self.hidden[-1] in self.optional_children.get(tag, ()):
+            self.hidden.pop()
         if self.hidden:
             if tag == self.hidden[-1]:
                 self.hidden.pop()
@@ -560,6 +600,8 @@ def parse(kind, data):
         parser.feed(data.decode("utf-8-sig"))
         parser.close()
         parser.flush()
+        if not out.blocks:
+            raise EmptyHTML
     elif kind == "pdf":
         pdf(data, out)
     elif kind in ("docx", "xlsx"):
@@ -582,6 +624,10 @@ if __name__ == "__main__":
         output = json.dumps(blocks, ensure_ascii=False).encode()
         require(len(output) <= MAX_OUTPUT)
         sys.stdout.buffer.write(output)
+    except HTMLDepthExceeded:
+        sys.exit(3)
+    except EmptyHTML:
+        sys.exit(4)
     except (
         ValueError,
         KeyError,

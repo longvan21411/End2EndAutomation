@@ -1,4 +1,4 @@
-# KB URL documentation crawling · Scorecard v2
+# Website Crawl documentation crawling · Scorecard v2
 
 2027-01-02 Bangkok · Local qualification · **Production release withheld**
 
@@ -6,7 +6,7 @@ The candidate uses the working tree based on ae04b3d. Local image `kb-url-phase2
 
 ## Website inventory and retrieval
 
-Run `bash scripts/check-ai-rag.sh kb-url-scale`. The [v2 generator and labels](../../../tests/test_kb_url_scale.py) use a fixed ordering without randomness. Concatenated fixture bodies have SHA-256 `7b15b5fe0af385ab0d1084714de2c212f58c035a67230189556182b939d4bcdc`. The test passed in 628.85 seconds.
+Run `bash scripts/check-ai-rag.sh website-crawl-scale`. The [v2 generator and labels](../../../tests/test_website_crawl_scale.py) use a fixed ordering without randomness. Concatenated fixture bodies have SHA-256 `7b15b5fe0af385ab0d1084714de2c212f58c035a67230189556182b939d4bcdc`. The test passed in 628.85 seconds.
 
 | Check | Observed |
 |---|---|
@@ -21,7 +21,7 @@ One worker discovered 376,067 bytes in 616.04 seconds (2.43 pages/s) within the 
 
 ## Paired shared path
 
-Run `bash scripts/check-ai-rag.sh tests.test_kb_url.Acquisition.test_scorecard_v1` on ae04b3d and the working tree, then reverse order. Each run used fresh stores, the same host, Python environment, cached MiniLM model, 360/60 chunk settings, distance 1.30, one client and 154 bytes of HTML. Each required 20/20 correct document, source and revision matches at k = 1 and 2/2 denied reads.
+Run `bash scripts/check-ai-rag.sh tests.test_website_crawl.Acquisition.test_scorecard_v1` on ae04b3d and the working tree, then reverse order. Each run used fresh stores, the same host, Python environment, cached MiniLM model, 360/60 chunk settings, distance 1.30, one client and 154 bytes of HTML. Each required 20/20 correct document, source and revision matches at k = 1 and 2/2 denied reads.
 
 | Build in run order | p50 ms | p95 ms | Queries/s | Cancel ms | Drain ms north / south | Peak KiB |
 |---|---:|---:|---:|---:|---:|---:|
@@ -49,7 +49,7 @@ The [rehearsal commands](EVALUATION.md#extension-rehearsal) and final selections
 - The first candidate returned 503 during import. Isolated Python could not load parser dependencies from the user site. Installed them under the system prefix, added a non-root isolated import check and rebuilt. The two-image run passed.
 - The initial browser count excluded the sitemap. Updated the expectation to 1,500 eligible plus one metadata row. The UI workspace setup initially used a restrictive file creation mask that prevented the non-root fixture from reading its app. The rerun with umask 022 passed. Existing frontend bundler warnings remain.
 - The shared run emitted 11 psycopg connection warnings across multiple suites. Two nested Flask request tests lost the outer connection reference. Separate application contexts left zero open connections in teardown probes. Other suites' warnings remain unresolved.
-- Rechecked with `bash scripts/check-ai-rag.sh tests.test_kb_url.Acquisition.test_website tests.test_kb_url.Acquisition.test_website_depth_and_expiry tests.test_kb_url.Acquisition.test_rollback_guard tests.test_kb_url.Acquisition.test_managed_assignment tests.test_research_collections.Collections.test_revoked_before_delivery`. All five passed without connection warnings. Simulated overdue work reported 90 seconds of lag and zero while paused. The guard refused active work and invalidated previews and selections after draining.
+- Rechecked with `bash scripts/check-ai-rag.sh tests.test_website_crawl.Acquisition.test_website tests.test_website_crawl.Acquisition.test_website_depth_and_expiry tests.test_website_crawl.Acquisition.test_rollback_guard tests.test_website_crawl.Acquisition.test_managed_assignment tests.test_research_collections.Collections.test_revoked_before_delivery`. All five passed without connection warnings. Simulated overdue work reported 90 seconds of lag and zero while paused. The guard refused active work and invalidated previews and selections after draining.
 
 ## Release decision
 

@@ -18,12 +18,19 @@ QUESTION = "Show deployment documentation from the README and check all three li
 
 
 class TeamTests(unittest.TestCase):
+    def test_website_crawl_registration(self):
+        roles = registry.catalog({})["system"]
+        crawl = [role for role in roles if role["name"] == "Website Crawl"]
+        self.assertEqual([role["id"] for role in crawl], ["website_crawl"])
+        self.assertEqual(crawl[0]["skills"], [])
+        self.assertNotIn("kb_url", registry.SYSTEM)
+
     def test_profile_configuration(self):
         profile = registry.CFW.model_dump(mode="json")
         for invalid in [
             {"id": "api"},
-            {"id": "kb_url"},
-            {"skills": {**registry.CFW.skills, "kb_url": ["import"]}},
+            {"id": "website_crawl"},
+            {"skills": {**registry.CFW.skills, "website_crawl": ["import"]}},
             {"max_attempts": 4},
             {"model_timeout_seconds": 0},
             {"id": "general"},

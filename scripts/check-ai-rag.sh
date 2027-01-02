@@ -63,11 +63,11 @@ if [[ ${1:-} == research-recovery ]]; then
     exit 0
 fi
 "$python_bin" -m services.ai_agent.migrate
-if [[ ${1:-} == kb-url-scale ]]; then
-    RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_kb_url_scale
+if [[ ${1:-} == website-crawl-scale ]]; then
+    RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_website_crawl_scale
     exit 0
 fi
-if [[ ${1:-} == tests.test_kb_url* || ${1:-} == tests.test_cfw_* || ${1:-} == tests.test_research_collections* ]]; then
+if [[ ${1:-} == tests.test_website_crawl* || ${1:-} == tests.test_cfw_* || ${1:-} == tests.test_research_collections* ]]; then
     RUN_AI_RAG=1 "$python_bin" -m unittest "$@"
     exit 0
 fi
@@ -76,7 +76,7 @@ if [[ ${RUN_AI_WEB:-0} == 1 ]]; then
     "$python_bin" -m tests.web_fixture
     exit 0
 fi
-RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_kb_url tests.test_research_collections tests.test_research_urls tests.test_research_confluence tests.test_research_sharepoint
+RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_website_crawl tests.test_research_collections tests.test_research_urls tests.test_research_confluence tests.test_research_sharepoint
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_web_profile tests.test_ai_official tests.test_ui_knowledge tests.test_ui_profile tests.test_git_search tests.test_git_index
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_ai_rag.Integration.test_upload tests.test_ai_explorer tests.test_ai_rag.Integration.test_project_sources tests.test_ai_rag.Integration.test_git_inventory tests.test_ai_rag.Integration.test_git_lessons
 RUN_AI_RAG=1 "$python_bin" -m unittest tests.test_requirement_knowledge.Policy tests.test_requirement_knowledge.Knowledge.test_upgrade_rollback tests.test_requirement_knowledge.Knowledge.test_replacement tests.test_requirement_knowledge.Knowledge.test_withdrawal tests.test_requirement_knowledge.Knowledge.test_before_restart

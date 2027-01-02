@@ -35,7 +35,7 @@ These are proposed project controls. Review [current fetch code](../../../servic
 | Foreign source ID or shared account | Return 404 or 403 respectively. |
 | Previously approved source removed from policy | Show the owner the saved setting with allowed=false. Require an approved address to edit. Permit archive. |
 | Unbound, legacy or mismatched preview purpose, account, source, URL, mode, provider or revision | No managed binding. A matching binding also has no acquisition grant at this phase. |
-| Worker launch, preview, import, retrieval, crawl or scheduled read | Deny. No such endpoints or content grants exist on the KB URL surface. |
+| Worker launch, preview, import, retrieval, crawl or scheduled read | Deny. No such endpoints or content grants exist on the Website Crawl surface. |
 | Untrusted settings text | Render as literal text. No HTML interpretation, executable links or model input. |
 
 SourceScope.matches_preview is an isolated binding predicate. Phase 07 must persist the purpose, bind the actual token and expiry, enforce both confirmation paths and add eligibility checks for content before enabling any network request. The existing Research routes remain independent. Test URL settings only with synthetic values. Credential-bearing input is never a supported destination.

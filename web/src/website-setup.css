@@ -1,0 +1,220 @@
+.setup-launch,
+.setup-top,
+.setup-result,
+.setup-bottom,
+.setup-help,
+.setup-top strong {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.setup-launch,
+.setup-top,
+.setup-bottom {
+    justify-content: space-between;
+    flex-wrap: wrap;
+}
+.setup-launch {
+    background: var(--tint);
+    border-radius: 14px;
+    padding: 18px;
+    margin: 20px 0 12px;
+}
+.setup-launch p,
+.setup-launch small,
+.setup-site,
+.setup-index p,
+.setup-body small {
+    color: var(--sub);
+    font-size: 14px;
+    line-height: 1.5;
+}
+.setup-launch small {
+    flex-basis: 100%;
+}
+.setup {
+    border: 1px solid var(--edge);
+    border-radius: 16px;
+    margin-top: 20px;
+    overflow-wrap: anywhere;
+}
+.setup [hidden] {
+    display: none;
+}
+.setup-top {
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--edge);
+}
+.setup-top strong svg,
+.setup-help svg {
+    color: var(--accent);
+}
+.setup-layout {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+}
+.setup-layout > ol {
+    margin: 0;
+    padding: 16px 10px;
+    list-style: none;
+    background: var(--bg);
+    border-right: 1px solid var(--edge);
+    border-bottom-left-radius: 16px;
+}
+.setup-layout > ol li {
+    color: var(--sub);
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding: 11px 8px;
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.4;
+}
+.setup-layout > ol span {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    flex: none;
+    background: var(--surface);
+    border: 1px solid var(--edge);
+    border-radius: 50%;
+    font-weight: 550;
+}
+.setup-layout > ol li.done span {
+    color: var(--kb-green);
+}
+.setup-layout > ol li[aria-current] {
+    background: var(--tint);
+    color: var(--accent);
+    font-weight: 600;
+}
+.setup-layout > ol li[aria-current] span {
+    background: var(--accent);
+    color: var(--surface);
+}
+.setup-body {
+    padding: clamp(14px, 3vw, 26px);
+    min-width: 0;
+}
+.setup-body > h3 {
+    font-size: 21px;
+    margin: 6px 0;
+}
+.setup-body > h3:focus {
+    outline: none;
+}
+.setup-body > small {
+    font-weight: 550;
+    color: var(--accent);
+}
+.setup-body :is(fieldset, label, form) {
+    min-width: 0;
+}
+.setup-body label {
+    display: block;
+    font-size: 14px;
+}
+.setup-body :is(input:not([type="checkbox"]), select) {
+    display: block;
+    width: 100%;
+    padding: 10px 12px;
+    margin: 5px 0;
+    max-width: 100%;
+}
+.setup-body fieldset {
+    border-radius: 12px;
+    border: 1px solid var(--edge);
+    padding: 14px;
+}
+.setup-body > form > fieldset {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+.setup-body
+    > form
+    > fieldset
+    > :is(button, small, label:has(input[type="url"])) {
+    grid-column: 1/-1;
+}
+.setup-body > form > fieldset > button {
+    justify-self: start;
+}
+.setup-body > form.research-fields {
+    margin-bottom: 0;
+}
+.setup-body > form.research-fields button {
+    margin-top: 4px;
+}
+.setup-body .setup-help,
+.setup-result {
+    background: var(--tint);
+    padding: 14px;
+    border-radius: 10px;
+    align-items: flex-start;
+    line-height: 1.55;
+    margin: 16px 0;
+    font-size: 14px;
+}
+.setup-result {
+    color: var(--kb-green);
+    background: color-mix(in srgb, var(--kb-green) 9%, var(--surface));
+}
+.setup-index {
+    border: 1px solid var(--edge);
+    padding: 14px;
+    margin: 12px 0;
+    border-radius: 12px;
+}
+.setup-bottom {
+    border-top: 1px solid var(--edge);
+    padding-top: 12px;
+    margin-top: 24px;
+}
+.setup-review,
+.setup-body > div > ul {
+    padding-left: 22px;
+    max-height: 20rem;
+    overflow: auto;
+}
+.setup-body li {
+    margin: 6px 0;
+}
+.setup-body > details summary {
+    color: var(--accent);
+    font-weight: 600;
+}
+.setup-body > .primary {
+    margin-top: 14px;
+}
+.setup-body [role="alert"] {
+    padding: 12px 0;
+}
+@container (max-width:760px) {
+    .setup-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .setup-layout > ol {
+        display: flex;
+        justify-content: space-between;
+        gap: 2px;
+        border-right: none;
+        padding: 8px;
+        border-radius: 0;
+    }
+    .setup-layout > ol li {
+        padding: 2px;
+        font-size: 0;
+        gap: 0;
+    }
+    .setup-layout > ol span {
+        font-size: 12px;
+        width: clamp(18px, 7cqi, 26px);
+        height: clamp(18px, 7cqi, 26px);
+    }
+    .setup-top {
+        padding: 12px;
+    }
+}

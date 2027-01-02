@@ -10,7 +10,7 @@ from services.ai_agent.rag import ingest
 from services.ai_agent.storage import database, documents, kb_jobs, research_urls
 
 ROOT = "https://release.example.org/docs/"
-API = "/api/ai-agent/kb-url/sources"
+API = "/api/ai-agent/website-crawl/sources"
 PAGES = {
     ROOT + "allowed": b"<h1>Azure compass alignment manual</h1>",
     ROOT + "revoked": b"<h1>Violet tulip field manual</h1>",

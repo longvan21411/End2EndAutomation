@@ -26,10 +26,10 @@ work=$(mktemp -d)
 echo 'services:
   api:
     image: ${AI_TEST_IMAGE}
-  kb-url-worker:
+  website-crawl-worker:
     image: ${AI_TEST_IMAGE}' > "$work/image.yaml"
 compose() {
-    docker compose --env-file /dev/null -p "$project" --profile kb-url -f compose.yaml -f "$work/image.yaml" "$@"
+    docker compose --env-file /dev/null -p "$project" --profile website-crawl -f compose.yaml -f "$work/image.yaml" "$@"
 }
 cleanup() {
     for project in "$source_project" "$source_project-restore"; do
@@ -45,11 +45,11 @@ start() {
     compose exec -T api sh -ec 'mkdir -p "$HOME/.cache/chroma/onnx_models/all-MiniLM-L6-v2"
       cat > "$HOME/.cache/chroma/onnx_models/all-MiniLM-L6-v2/onnx.tar.gz"' < "$model"
     if [[ $AI_TEST_IMAGE == "$candidate" ]]; then
-        compose up --no-build -d --wait --wait-timeout 180 kb-url-worker
-        test "$(compose exec -T kb-url-worker id -u)" = 10001
-        compose exec -T kb-url-worker python services/ai_agent/kb_worker_health.py
+        compose up --no-build -d --wait --wait-timeout 180 website-crawl-worker
+        test "$(compose exec -T website-crawl-worker id -u)" = 10001
+        compose exec -T website-crawl-worker python services/ai_agent/kb_worker_health.py
         # The fixture process owns the only consumer during synthetic reads.
-        compose stop kb-url-worker
+        compose stop website-crawl-worker
         compose exec -T api python - "${1:-verify}" < tests/release_kb_fixture.py
     fi
     REQUIRE_AI_WEB=1 scripts/smoke-test.sh "$base"
@@ -60,9 +60,9 @@ start seed
 
 # Freeze writers, dump the database and capture cold vector and original file volumes.
 compose stop api
-compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U ai_agent < scripts/kb-url-status.sql
-compose stop kb-url-worker
-compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U ai_agent < scripts/kb-url-quiesce.sql
+compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U ai_agent < scripts/website-crawl-status.sql
+compose stop website-crawl-worker
+compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U ai_agent < scripts/website-crawl-quiesce.sql
 compose stop chromadb
 compose exec -T postgres pg_dump -Fc -U ai_agent -d ai_agent > "$work/postgres.dump"
 volume_tar() {

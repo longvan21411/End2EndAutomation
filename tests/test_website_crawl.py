@@ -12,7 +12,14 @@ from uuid import uuid4
 import psycopg
 
 from app import app
-from services.ai_agent.storage import chat, database, kb_jobs, kb_url, research_sync, research_urls
+from services.ai_agent.storage import (
+    chat,
+    database,
+    kb_jobs,
+    research_sync,
+    research_urls,
+    website_crawl,
+)
 from tests import test_ai_chat
 from tests.test_ai_agent import BASE
 from tests.test_ai_chat import ALICE, BOB
@@ -21,6 +28,18 @@ ROOT = "https://docs.example.org/manual/"
 
 
 class PublisherTransport(unittest.TestCase):
+    def test_legacy_links_use_same_handlers(self):
+        def routes(prefix):
+            return {
+                (rule.rule.removeprefix(prefix), frozenset(rule.methods)): rule.endpoint
+                for rule in app.url_map.iter_rules()
+                if rule.rule.startswith(prefix)
+            }
+
+        current = routes(BASE + "/website-crawl/")
+        self.assertTrue(current)
+        self.assertEqual(current, routes(BASE + "/kb-url/"))
+
     def test_proxy_scope_and_errors(self):
         proxy = "192.0.2.1:3128"
         with patch.dict(os.environ, AI_URL_PROXY=proxy, AI_URL_PROXY_HOSTS="docs.example.org"):
@@ -42,15 +61,15 @@ class Storage(unittest.TestCase):
     def test_ownership_and_revision(self):
         with database.connect(app.config["AI_DATABASE"]) as db:
             a, b = [chat.principal(db, str(uuid4())) for _ in range(2)]
-            sid = kb_url.create(db, a, "First", ROOT, roots=ROOT)["id"]
+            sid = website_crawl.create(db, a, "First", ROOT, roots=ROOT)["id"]
             with self.assertRaises(psycopg.errors.UniqueViolation):
-                kb_url.create(db, a, "Copy", ROOT, roots=ROOT)
-            kb_url.create(db, b, "Other", ROOT, roots=ROOT)
-            with self.assertRaises(kb_url.Missing):
-                kb_url.change(db, b, sid, 1, archive=True)
-            kb_url.change(db, a, sid, 1, roots=ROOT, name="Updated")
+                website_crawl.create(db, a, "Copy", ROOT, roots=ROOT)
+            website_crawl.create(db, b, "Other", ROOT, roots=ROOT)
+            with self.assertRaises(website_crawl.Missing):
+                website_crawl.change(db, b, sid, 1, archive=True)
+            website_crawl.change(db, a, sid, 1, roots=ROOT, name="Updated")
             with self.assertRaises(chat.Conflict):
-                kb_url.change(db, a, sid, 1, roots=ROOT, name="Stale")
+                website_crawl.change(db, a, sid, 1, roots=ROOT, name="Stale")
             did = db.execute(
                 """INSERT INTO ai_documents(owner_id,scope,source,content_hash,status)
                 VALUES (%s,'knowledge',%s,'sample','indexing') RETURNING document_id""",
@@ -58,20 +77,20 @@ class Storage(unittest.TestCase):
             ).fetchone()["document_id"]
             link = """INSERT INTO ai_kb_url_pages(owner_id,source_id,url,citation_url,document_id)
                       VALUES (%s,%s,%s,%s,%s)"""
-            other = kb_url.listing(db, b, None, 10)[0]["id"]
+            other = website_crawl.listing(db, b, None, 10)[0]["id"]
             for owner, source in [(b, other), (a, other)]:
                 with self.assertRaises(psycopg.errors.ForeignKeyViolation):
                     db.execute(link, (owner, source, ROOT, ROOT, did))
             db.execute(link, (a, sid, ROOT, ROOT, did))
             with self.assertRaises(chat.Conflict):
-                kb_url.change(db, a, sid, 2, roots=ROOT, url=ROOT + "other")
-            kb_url.change(db, a, sid, 2, archive=True)
-            self.assertEqual(kb_url.listing(db, a, None, 10), [])
+                website_crawl.change(db, a, sid, 2, roots=ROOT, url=ROOT + "other")
+            website_crawl.change(db, a, sid, 2, archive=True)
+            self.assertEqual(website_crawl.listing(db, a, None, 10), [])
             self.assertTrue(
                 db.execute("SELECT 1 FROM ai_documents WHERE document_id=%s", (did,)).fetchone()
             )
             db.execute("DELETE FROM ai_documents WHERE document_id=%s", (did,))
-            self.assertNotEqual(kb_url.create(db, a, "New", ROOT, roots=ROOT)["id"], sid)
+            self.assertNotEqual(website_crawl.create(db, a, "New", ROOT, roots=ROOT)["id"], sid)
 
 
 @unittest.skipUnless(os.getenv("RUN_AI_RAG") == "1", "use scripts/check-ai-rag.sh")
@@ -80,7 +99,7 @@ class Sources(unittest.TestCase):
         test_ai_chat.ChatTests.setUp(self)
         self.enterContext(patch.dict(app.config, AI_KB_WEBSITE=""))
 
-    path = BASE + "/kb-url/sources"
+    path = BASE + "/website-crawl/sources"
 
     def test_crud_without_network(self):
         self.enterContext(patch.dict(app.config, AI_RESEARCH_URL_ROOTS=ROOT))
@@ -235,7 +254,7 @@ class Policy(unittest.TestCase):
 
     def test_purpose_and_operation(self):
         owner = uuid4()
-        scope = kb_url.SourceScope(owner, uuid4(), 1, ROOT)
+        scope = website_crawl.SourceScope(owner, uuid4(), 1, ROOT)
         scope.require(owner, ROOT, "configure")
         self.assertTrue(scope.matches_preview("kb_url", scope))
         self.assertFalse(scope.matches_preview("research", scope))
@@ -358,7 +377,7 @@ class Acquisition(unittest.TestCase):
         token = self.client.post(job + "/selection", headers=ALICE, json=selection).json["token"]
         with database.connect(app.config["AI_DATABASE"]) as db:
             scripts = Path(__file__).resolve().parents[1] / "scripts"
-            db.execute((scripts / "kb-url-quiesce.sql").read_text())
+            db.execute((scripts / "website-crawl-quiesce.sql").read_text())
         headers["Idempotency-Key"] = uuid4().hex
         self.assertEqual(
             self.client.post(
@@ -373,7 +392,7 @@ class Acquisition(unittest.TestCase):
         self.enterContext(
             patch.dict(app.config, AI_KB_POLICY="managed", AI_KB_POLICY_ADMINS="bob,alice")
         )
-        path = BASE + "/kb-url/policy"
+        path = BASE + "/website-crawl/policy"
 
         created = []
         with database.connect(app.config["AI_DATABASE"]) as db:
@@ -654,6 +673,38 @@ class Acquisition(unittest.TestCase):
         self.assertFalse(self.work())
         self.assertEqual(coverage()["inventory_id"], updated["inventory_id"])
 
+    def test_setup_validation(self):
+        llms, xml = ROOT + "llms.txt", ROOT + "map.xml"
+        path = self.path + "/validate"
+        self.enterContext(patch.dict(app.config, AI_KB_WEBSITE=""))
+        body = {"expected_revision": 1}
+        self.assertEqual(self.client.post(path, headers=ALICE, json=body).status_code, 404)
+        self.enterContext(
+            patch.dict(app.config, AI_KB_WEBSITE="1", AI_KB_INDEX_URLS=llms + "," + xml)
+        )
+        self.assertEqual(self.client.post(path, headers=BOB, json=body).status_code, 404)
+        for payload, code in [
+            ({"expected_revision": 2}, 409),
+            ({**body, "index": ROOT + "other.xml"}, 403),
+            ({**body, "index": "https://other.example.org/map.xml"}, 403),
+            ({**body, "url": self.url}, 400),
+        ]:
+            self.assertEqual(self.client.post(path, headers=ALICE, json=payload).status_code, code)
+        self.fetch.assert_not_called()
+        self.assertEqual(self.client.post(path, headers=ALICE, json=body).json["count"], 1)
+        self.fetch.assert_called_with(self.url, "html")
+        for url, content in [
+            (llms, b"[One](one)"),
+            (xml, b"<urlset><url><loc>one</loc></url></urlset>"),
+        ]:
+            payload = {**body, "index": url}
+            self.fetch.return_value = content
+            self.assertEqual(self.client.post(path, headers=ALICE, json=payload).json["count"], 1)
+            self.fetch.return_value = b"no index"
+            self.assertEqual(self.client.post(path, headers=ALICE, json=payload).status_code, 400)
+        self.assertEqual(self.client.get(self.path + "/jobs", headers=ALICE).json["items"], [])
+        self.assertEqual(self.client.get(self.path + "/knowledge", headers=ALICE).json["items"], [])
+
     def test_website_indexes(self):
         origin = "https://guides.example.net/"
         self.url = origin + "manual/"
@@ -819,7 +870,9 @@ class Acquisition(unittest.TestCase):
         root = "".join(f'<a href="../../{u}">x</a>' for u in links).encode()
         self.fetch.side_effect = lambda u, k: root if u == seed else f"<h1>Osprey {u}</h1>".encode()
         self.assertTrue(self.work())
-        status = (Path(__file__).resolve().parents[1] / "scripts/kb-url-status.sql").read_text()
+        status = (
+            Path(__file__).resolve().parents[1] / "scripts/website-crawl-status.sql"
+        ).read_text()
         with database.connect(app.config["AI_DATABASE"]) as db, db.transaction():
             db.execute(
                 "UPDATE ai_kb_url_jobs SET due_at=now()-interval '90 seconds' WHERE job_id=%s",
@@ -917,6 +970,14 @@ class Acquisition(unittest.TestCase):
         self.assertEqual(self.client.get(self.path + "/pages", headers=BOB).status_code, 404)
         pages = self.client.get(self.path + "/pages", headers=ALICE).json["items"]
         self.assertEqual(len(pages), 2)
+        path = self.path + "/knowledge"
+        first = self.client.get(path, headers=ALICE, query_string={"limit": 1}).json
+        self.assertIn("Elm prism manual", first["items"][0]["points"])
+        second = self.client.get(
+            path, headers=ALICE, query_string={"limit": 1, "cursor": first["next_cursor"]}
+        ).json
+        self.assertEqual(second["items"][0]["url"], self.url)
+        self.assertIsNone(second["next_cursor"])
         hits = self.client.post(
             BASE + "/search", headers=ALICE, json={"query": "Elm prism manual", "top_k": 1}
         ).json
@@ -1411,7 +1472,7 @@ class Acquisition(unittest.TestCase):
             "payload_bytes": payload_bytes,
             "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         }
-        print("KB_URL_V1", json.dumps(metrics), flush=True)
+        print("WEBSITE_CRAWL_V1", json.dumps(metrics), flush=True)
 
     def test_managed_playground(self):
         from langchain_core.messages import AIMessage
@@ -1689,8 +1750,8 @@ class Acquisition(unittest.TestCase):
 
     def test_rollback_guard(self):
         scripts = Path(__file__).resolve().parents[1] / "scripts"
-        guard = (scripts / "kb-url-quiesce.sql").read_text()
-        status = (scripts / "kb-url-status.sql").read_text()
+        guard = (scripts / "website-crawl-quiesce.sql").read_text()
+        status = (scripts / "website-crawl-status.sql").read_text()
         token = self.preview()
         path = self.enqueue(token, uuid4().hex).json["status_url"]
         self.fetch.side_effect = research_urls.FetchTimeout
@@ -1700,7 +1761,7 @@ class Acquisition(unittest.TestCase):
             after = db.execute(status).fetchone()
             self.assertEqual(after["timeouts"], before["timeouts"] + 1)
             self.assertGreaterEqual(after["queued"], 1)
-            with self.assertRaisesRegex(psycopg.errors.RaiseException, "Drain KB URL"):
+            with self.assertRaisesRegex(psycopg.errors.RaiseException, "Drain Website Crawl"):
                 db.execute(guard)
             db.execute("ROLLBACK")
             self.client.post(path + "/cancel", headers=ALICE)
@@ -1752,7 +1813,7 @@ class Acquisition(unittest.TestCase):
         self.assertEqual(self.confirm(token).json["state"], "cancelled")
 
     def test_failed_binding(self):
-        with patch.object(kb_url.Acquisition, "publish", side_effect=chat.Conflict):
+        with patch.object(website_crawl.Acquisition, "publish", side_effect=chat.Conflict):
             self.assertEqual(self.confirm(self.preview()).json["error_code"], "preview_changed")
         rows = self.client.get(BASE + "/documents?limit=100", headers=ALICE).json["items"]
         self.assertFalse(any(r["source"] == self.url for r in rows))
@@ -1771,13 +1832,13 @@ class Acquisition(unittest.TestCase):
                 fault = patch.object(documents.Chroma, "write", side_effect=ingest.Unavailable())
             else:
                 fault = patch.object(
-                    kb_url.Acquisition, "publish", side_effect=psycopg.OperationalError()
+                    website_crawl.Acquisition, "publish", side_effect=psycopg.OperationalError()
                 )
             with fault:
                 result = self.confirm(token).json
                 self.assertEqual(result["error_code"], "storage_unavailable")
                 self.client.post(
-                    BASE + "/kb-url/jobs/" + result["job_id"] + "/cancel", headers=ALICE
+                    BASE + "/website-crawl/jobs/" + result["job_id"] + "/cancel", headers=ALICE
                 )
             self.assertEqual(reconcile(app.config["AI_DATABASE"], options), 0)
         doc = self.confirm(self.preview()).json
@@ -1943,6 +2004,39 @@ class Acquisition(unittest.TestCase):
         self.assertEqual(self.client.get(path, headers=ALICE).json["error_code"], "access_denied")
         self.assertEqual(calls, self.fetch.call_count)
 
+    def test_saved_knowledge_points(self):
+        path = self.path + "/knowledge"
+        self.fetch.return_value = (
+            b"<nav>Hidden</nav><h1>Juniper setup</h1><p>Install tools</p><h2>Run</h2>"
+        )
+        token = self.preview()
+        self.assertEqual(self.client.get(path, headers=ALICE).json["items"], [])
+        self.assertEqual(self.confirm(token).json["state"], "succeeded")
+        saved = self.client.get(path, headers=ALICE).json["items"]
+        self.assertEqual(saved[0]["points"], ["Juniper setup", "Run", "Install tools"])
+        self.assertEqual(saved[0]["revision"], 1)
+        self.assertEqual(self.client.get(path, headers=BOB).status_code, 404)
+        self.fetch.return_value = b"<h1>Juniper updated</h1>"
+        self.assertEqual(self.confirm(self.preview()).json["state"], "succeeded")
+        saved = self.client.get(path, headers=ALICE).json["items"]
+        self.assertEqual(saved[0]["points"], ["Juniper updated"])
+        self.assertEqual(saved[0]["revision"], 2)
+        with patch.dict(app.config, AI_RESEARCH_URL_ROOTS=""):
+            self.assertEqual(self.client.get(path, headers=ALICE).status_code, 403)
+
+    def test_html_preview_errors(self):
+        for data, message in [
+            (b"<nav>" * 33, "32-level limit"),
+            (b"<script>hidden()</script>", "No readable text in the static HTML"),
+        ]:
+            self.fetch.return_value = data
+            result = self.client.post(
+                self.path + "/preview", headers=ALICE, json={"expected_revision": 1}
+            )
+            self.assertEqual(result.status_code, 400)
+            self.assertEqual(result.json["error"]["code"], "invalid_document")
+            self.assertIn(message, result.json["error"]["message"])
+
     def test_preview_parity(self):
         self.fetch.return_value = MANUAL
         preview = self.client.post(
@@ -1964,6 +2058,49 @@ MANUAL = b"""<nav>Menu</nav><h1>Juniper</h1><h2>Steps</h2>
 
 
 class Extraction(unittest.TestCase):
+    def test_docusaurus_optional_list_end_tags(self):
+        from services.ai_agent.rag import ingest
+
+        menu = b"<li><a href='/'>Menu</a>" * 80
+        data = (
+            b"<nav><ul><li>Parent<ul>" + menu + b"</ul>Still hidden<li>Next</ul></nav>"
+            b"<aside><ol>" + menu + b"</ol></aside>"
+            b"<article><nav><ul><li>Home<li>Docs</ul></nav>"
+            b"<h1>Documentation</h1><ul><li>Overview<li>Setup</ul></article>"
+        )
+        blocks = ingest.parse_blocks(ROOT, data)
+        self.assertEqual([b["text"] for b in blocks], ["Documentation\n- Overview\n- Setup"])
+
+    def test_optional_hidden_children(self):
+        from services.ai_agent.rag import ingest
+
+        data = (
+            b"<aside><dl><dt>Term<dd>Definition</dl><select><option>A<option>B</select>"
+            b"<table><tbody><tr><th>A<th>B<tr><td>C<td>D</table>Hidden</aside>"
+            + b"<ul><li hidden>Private</ul>" * 50
+            + b"<p hidden>Private<p>Public"
+        )
+        self.assertEqual([b["text"] for b in ingest.parse_blocks(ROOT, data)], ["Public"])
+
+    def test_knowledge_point_limits(self):
+        chunks = [
+            {"headings": ["Setup", "Setup"], "excerpt": "Skip to content\n- Install\nC#"},
+            {"headings": [], "excerpt": "install\n" + "x" * 230 + "\nNext\nExtra"},
+        ]
+        self.assertEqual(
+            website_crawl.knowledge_points(chunks),
+            ["Setup", "Install", "C#", "x" * 199 + "…", "Next"],
+        )
+
+    def test_html_errors(self):
+        from services.ai_agent.rag import ingest
+
+        for tag in (b"<nav>", b"<ol>"):
+            with self.assertRaises(ingest.HTMLDepthExceeded):
+                ingest.parse_blocks(ROOT, tag * 33 + b"content")
+        with self.assertRaises(ingest.EmptyHTML):
+            ingest.parse_blocks(ROOT, b"<nav><ul><li>Menu<li>Help</ul>Private</nav>")
+
     def test_manual(self):
         from types import SimpleNamespace
 
@@ -1981,7 +2118,7 @@ class Extraction(unittest.TestCase):
         )
         self.assertEqual([c[1]["block"] for c in chunks], [1, 2, 3, 4])
         self.assertEqual(chunks[2][1]["headings"], ["Juniper", "Steps"])
-        self.assertEqual(chunks[2][1]["parser"], "html-2")
+        self.assertEqual(chunks[2][1]["parser"], "html-3")
 
     def test_limits(self):
         from services.ai_agent.rag import ingest

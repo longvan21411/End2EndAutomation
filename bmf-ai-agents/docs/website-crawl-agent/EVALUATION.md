@@ -21,11 +21,11 @@ Run from repository root. Check [setup](../../../CHECKLIST.md), Python environme
 | URL and storage | `bash scripts/check-ai-rag.sh tests.test_research_collections tests.test_research_urls` and separately `bash scripts/check-ai-rag.sh research-recovery` |
 | Collection access | `bash scripts/check-ai-rag.sh tests.test_research_collections tests.test_ai_rag.OfflineTests` |
 | Providers | `bash scripts/check-ai-rag.sh tests.test_research_collections tests.test_research_confluence tests.test_research_sharepoint` |
-| Shared RAG | `bash scripts/check-ai-rag.sh` and all new KB URL suites explicitly if omitted by the runner |
-| Web | `RUN_AI_WEB=1 AI_WEB_GREP="Research collections" bash scripts/check-ai-rag.sh` with CHROMIUM_PATH configured. Add a matching KB URL selection when tests exist. |
+| Shared RAG | `bash scripts/check-ai-rag.sh` and all new Website Crawl suites explicitly if omitted by the runner |
+| Web | `RUN_AI_WEB=1 AI_WEB_GREP="Research collections" bash scripts/check-ai-rag.sh` with CHROMIUM_PATH configured. Add a matching Website Crawl selection when tests exist. |
 | Release | Full browser fixture with `RUN_AI_WEB=1 bash scripts/check-ai-rag.sh` and AI_WEB_GREP unset. Run `bash scripts/check-ai-release.sh "$AI_TEST_IMAGE"` with a locally built candidate tag, backend suites, populated upgrade, restart, withdrawal and restore rehearsal. |
 
-The current RAG runner dispatches selected modules when the first argument begins with tests.test_kb_url, tests.test_research_collections or tests.test_cfw_. Use `bash scripts/check-ai-rag.sh tests.test_kb_url` for the focused source suite. The separate research-recovery mode restores a legacy fixture and checks KB URL persistence from a populated 068 upgrade by default. The browser fixture builds the app, sets credentials and patches the publisher. It cannot validate live access. Keep RUN_LIVE_BMF unset for baseline runs.
+The current RAG runner dispatches selected modules when the first argument begins with tests.test_website_crawl, tests.test_research_collections or tests.test_cfw_. Use `bash scripts/check-ai-rag.sh tests.test_website_crawl` for the focused source suite. The separate research-recovery mode restores a legacy fixture and checks Website Crawl persistence from a populated 068 upgrade by default. The browser fixture builds the app, sets credentials and patches the publisher. It cannot validate live access. Keep RUN_LIVE_BMF unset for baseline runs.
 
 Inspect discovered test counts and skips. Add focused tests for the guide's new behavior before running baseline selections. Include Git, React Node, UI/UX, Requirement and CFW profile smoke tests after shared role or grant changes. Compare grants and old session behavior before and after migration.
 
@@ -47,13 +47,13 @@ Phase 12 demonstrates private single-page use. Phase 18 needs current evidence f
 Use disposable stores, cached embeddings and simulated publishers. Keep all live flags unset. Run the shared suites above and these additional checks. The browser commands need the approved local Chromium executable in CHROMIUM_PATH.
 
 ```bash
-bash scripts/check-ai-rag.sh kb-url-scale
+bash scripts/check-ai-rag.sh website-crawl-scale
 bash scripts/check-ai-rag.sh research-recovery
 KB_RECOVERY_BASE=060 bash scripts/check-ai-rag.sh research-recovery
-RUN_AI_WEB=1 RUN_KB_SCALE=1 AI_WEB_GREP='KB URL scale inventory' bash scripts/check-ai-rag.sh
-RUN_AI_WEB=1 RUN_KB_POLICY=1 RUN_REQUIREMENT_WORKSPACE=1 AI_WEB_GREP='Requirement workspace private baseline|KB URL delegated approval' bash scripts/check-ai-rag.sh
+RUN_AI_WEB=1 RUN_KB_SCALE=1 AI_WEB_GREP='Website Crawl scale inventory' bash scripts/check-ai-rag.sh
+RUN_AI_WEB=1 RUN_KB_POLICY=1 RUN_REQUIREMENT_WORKSPACE=1 AI_WEB_GREP='Requirement workspace private baseline|Website Crawl delegated approval' bash scripts/check-ai-rag.sh
 RUN_UI_WORKSPACE=1 bash scripts/check-browser-jobs.sh tests.test_ui_workspace
 bash scripts/check-ai-release.sh "$CANDIDATE" "$PREVIOUS"
 ```
 
-Keep scale and delegated policy journeys separate from the default browser environment. Capture the KB_URL_V2 metrics and compare the pinned generator digest before comparing runs. Both recovery variants migrate twice and compare the SQL manifest after restoring SQL, Chroma and originals. The two-image rehearsal is required for Phase 23. Record each reader's access results and stop on any unexpected citation or disclosure.
+Keep scale and delegated policy journeys separate from the default browser environment. Capture the WEBSITE_CRAWL_V2 metrics and compare the pinned generator digest before comparing runs. Both recovery variants migrate twice and compare the SQL manifest after restoring SQL, Chroma and originals. The two-image rehearsal is required for Phase 23. Record each reader's access results and stop on any unexpected citation or disclosure.

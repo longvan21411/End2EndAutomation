@@ -69,7 +69,9 @@ def corpus():
     return pages
 
 
-@unittest.skipUnless(os.getenv("RUN_AI_RAG") == "1", "use scripts/check-ai-rag.sh kb-url-scale")
+@unittest.skipUnless(
+    os.getenv("RUN_AI_RAG") == "1", "use scripts/check-ai-rag.sh website-crawl-scale"
+)
 class WebsiteScale(unittest.TestCase):
     setUp = test_ai_chat.ChatTests.setUp
 
@@ -104,8 +106,8 @@ class WebsiteScale(unittest.TestCase):
         def source(url):
             return (
                 BASE
-                + "/kb-url/sources/"
-                + post(BASE + "/kb-url/sources", {"name": "Scale v2", "url": url})["id"]
+                + "/website-crawl/sources/"
+                + post(BASE + "/website-crawl/sources", {"name": "Scale v2", "url": url})["id"]
             )
 
         path = source(SEED)
@@ -231,7 +233,7 @@ class WebsiteScale(unittest.TestCase):
             self.assertEqual(calls[1500:], list(EXPECTED[1:5]) + [INDEX] * 3 + [OTHER + "denied"])
             ticks.sort()
             print(
-                "KB_URL_V2",
+                "WEBSITE_CRAWL_V2",
                 json.dumps(
                     {
                         "sha256": digest,

@@ -10,7 +10,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field, StrictInt
 
 from ..rag import ingest, url_fetch
-from . import chat, kb_jobs, kb_url
+from . import chat, kb_jobs, website_crawl
 from . import research_urls as urls
 from .kb_crawl import Traversal
 
@@ -18,16 +18,47 @@ from .kb_crawl import Traversal
 class Discover(BaseModel, extra="forbid"):
     expected_revision: StrictInt
     authorize: Literal[True]
-    directory: kb_url.Url
-    include: list[kb_url.Url] = Field(default_factory=list, max_length=20)
-    exclude: list[kb_url.Url] = Field(default_factory=list, max_length=20)
+    directory: website_crawl.Url
+    include: list[website_crawl.Url] = Field(default_factory=list, max_length=20)
+    exclude: list[website_crawl.Url] = Field(default_factory=list, max_length=20)
     method: Literal["auto", "links", "llms", "sitemap"] = "auto"
-    indexes: list[kb_url.Url] = Field(default_factory=list, max_length=20)
+    indexes: list[website_crawl.Url] = Field(default_factory=list, max_length=20)
     max_pages: StrictInt = Field(default=50, ge=1, le=1500)
     max_depth: StrictInt = Field(default=4, ge=0, le=10)
     max_bytes: StrictInt = Field(default=67108864, ge=url_fetch.LIMIT, le=3221225472)
     seconds: StrictInt = Field(default=300, ge=15, le=7200)
     interval: StrictInt = Field(default=1, ge=1, le=60)
+
+
+class ValidateSource(BaseModel, extra="forbid"):
+    expected_revision: StrictInt
+    index: website_crawl.Url | None = None
+
+
+def validate_source(scope, payload, config):
+    """Read one saved seed or exact approved metadata URL without staging an import."""
+    caps = capabilities(scope, config)
+    if scope.revision != payload.expected_revision:
+        raise chat.Conflict
+    if payload.index is not None:
+        if payload.index not in caps["indexes"]:
+            raise urls.Denied
+        kind = "llms" if payload.index.endswith("/llms.txt") else "sitemap"
+        data = urls.fetch(payload.index, "txt" if kind == "llms" else kind)
+    else:
+        if urls.file_kind(scope.url) != "html":
+            raise ingest.InvalidDocument
+        kind = "links"
+        data = urls.download(scope.url, config["AI_RESEARCH_URL_ROOTS"])
+    parsed = ingest.run_parser(kind, data)
+    if parsed.get("restricted") or parsed.get("refresh"):
+        raise ingest.InvalidDocument
+    return {
+        "kind": kind,
+        "count": len(parsed["links"]),
+        "limited": parsed["limited"],
+        "nested": parsed.get("nested", False),
+    }
 
 
 class Selection(BaseModel, extra="forbid"):
@@ -100,8 +131,8 @@ def load(db, owner, jid, config):
         (owner, jid),
     ).fetchone()
     if not j:
-        raise kb_url.Missing
-    s = kb_url.scope(owner, kb_url.get(db, owner, j["source_id"]))
+        raise website_crawl.Missing
+    s = website_crawl.scope(owner, website_crawl.get(db, owner, j["source_id"]))
     if policy(s, config, j["website"]) != j["website"]["policy"]:
         raise chat.Conflict
     return j
@@ -111,7 +142,7 @@ def submit(db, s, p, key, token=None, parent=None):
     if not re.fullmatch(r"[a-zA-Z0-9._:-]{1,128}", key):
         raise chat.Conflict
     db.execute("SELECT 1 FROM ai_principals WHERE owner_id=%s FOR UPDATE", (s.owner,))
-    if kb_url.get(db, s.owner, s.source, lock=True)["revision"] != p["expected_revision"]:
+    if website_crawl.get(db, s.owner, s.source, lock=True)["revision"] != p["expected_revision"]:
         raise chat.Conflict
     old = db.execute(
         "SELECT * FROM ai_kb_url_jobs WHERE owner_id=%s AND request_key=%s", (s.owner, key)
@@ -133,7 +164,7 @@ def submit(db, s, p, key, token=None, parent=None):
             (token,),
         ).fetchone()
     ):
-        raise kb_url.PreviewExpired
+        raise website_crawl.PreviewExpired
     jid = db.execute(
         """INSERT INTO ai_kb_url_jobs(owner_id,source_id,source_revision,
         preview_id,request_key,website,inventory_id)
@@ -204,7 +235,7 @@ def select(db, owner, jid, payload, config, key=None):
             (jid, payload.token, ids),
         ).fetchone():
             raise chat.Conflict
-        s = kb_url.scope(owner, kb_url.get(db, owner, j["source_id"]))
+        s = website_crawl.scope(owner, website_crawl.get(db, owner, j["source_id"]))
         result, new = submit(db, s, j["website"], key, payload.token, jid)
         if new:
             db.execute(
@@ -567,7 +598,7 @@ class Website(Traversal):
             if self.page["attempts"] < 2:
                 raise
             reason = exc.reason
-        except kb_url.Duplicate:
+        except website_crawl.Duplicate:
             reason = "duplicate_content"
         except ingest.InvalidDocument:
             reason = "invalid"

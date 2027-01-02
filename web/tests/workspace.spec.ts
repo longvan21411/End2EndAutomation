@@ -712,7 +712,7 @@ test("agent selection isolates chats and survives refresh", async ({
         systemRoleCount,
     );
     for (const name of [
-        "KB URL",
+        "Website Crawl",
         "Excel",
         "Git",
         "CI/CD",
@@ -732,7 +732,7 @@ test("agent selection isolates chats and survives refresh", async ({
     ).toHaveCount(0);
     await page
         .locator(".agent-grid article")
-        .filter({ hasText: "KB URL Agent" })
+        .filter({ hasText: "Website Crawl Agent" })
         .getByText("View details")
         .click();
     await expect(page.locator(".system-detail")).toContainText("PostgreSQL");
@@ -1917,19 +1917,19 @@ async function openUrlSources(page: Page) {
     await button(page, "System Agents").click();
     await page
         .locator(".agent-grid article")
-        .filter({ hasText: "KB URL Agent" })
+        .filter({ hasText: "Website Crawl Agent" })
         .getByText("View details")
         .click();
     return page.getByRole("region", { name: "Knowledge Sources" });
 }
 
-test("KB URL settings persist, detect conflicts and archive without fetching", async ({
+test("Website Crawl settings persist, detect conflicts and archive without fetching", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
     const requests: string[] = [];
     page.on("request", (r) => {
-        if (r.url().includes("/kb-url/")) requests.push(r.url());
+        if (r.url().includes("/website-crawl/")) requests.push(r.url());
     });
     const panel = await openUrlSources(page);
     const name = panel.getByLabel("Source name");
@@ -1940,7 +1940,12 @@ test("KB URL settings persist, detect conflicts and archive without fetching", a
     await expect(tools.getByRole("button")).toHaveCount(6);
     await tools.getByRole("button", { name: /Refresh schedule/ }).click();
     await expect(tools.getByText("No imported sources.")).toBeVisible();
+    await expect(panel).toContainText("Both fields are required");
     await name.fill("First");
+    await expect(panel).toContainText("Enter the HTTPS URL");
+    await url.fill("http://docs.example.org/manual/test");
+    await expect(panel).toContainText("beginning with https://");
+    await expect(button(page, "Add source")).toBeDisabled();
     await url.fill("https://docs.example.org/other/");
     await url.press("Enter");
     await expect(panel.getByRole("alert")).toContainText("approved HTTPS");
@@ -1949,7 +1954,9 @@ test("KB URL settings persist, detect conflicts and archive without fetching", a
         await name.fill(label);
         await url.fill(root + label);
         const posted = page.waitForRequest(
-            (r) => r.method() === "POST" && r.url().endsWith("/kb-url/sources"),
+            (r) =>
+                r.method() === "POST" &&
+                r.url().endsWith("/website-crawl/sources"),
         );
         await url.press("Enter");
         expect((await posted).postDataJSON()).toEqual({
@@ -1981,12 +1988,12 @@ test("KB URL settings persist, detect conflicts and archive without fetching", a
     await expect(button(page, "Schedule refresh for Second")).toHaveCount(0);
     expect(
         requests.every((s) =>
-            /\/kb-url\/sources(?:\?|$|\/[a-f0-9-]+$)/.test(s),
+            /\/website-crawl\/sources(?:\?|$|\/[a-f0-9-]+$)/.test(s),
         ),
     ).toBeTruthy();
 });
 
-test("KB URL confirms a directory budget and preserves progress on cancel", async ({
+test("Website Crawl confirms a directory budget and preserves progress on cancel", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
@@ -2019,7 +2026,7 @@ test("KB URL confirms a directory budget and preserves progress on cancel", asyn
     await expect(button(page, "Import knowledge")).toBeEnabled();
 });
 
-test("KB URL reader manages only personal sources", async ({ page }) => {
+test("Website Crawl reader manages only personal sources", async ({ page }) => {
     await login(page, process.env.TEST_READER!);
     const panel = await openUrlSources(page);
     await expect(panel.getByLabel("Source provider")).toHaveCount(0);
@@ -2040,7 +2047,7 @@ test("KB URL reader manages only personal sources", async ({ page }) => {
     await expect(panel.getByText("Assign to User Agents")).toHaveCount(0);
 });
 
-test("KB URL offers configured enterprise providers without crawl or credential fields", async ({
+test("Website Crawl offers configured enterprise providers without crawl or credential fields", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
@@ -2061,16 +2068,17 @@ test("KB URL offers configured enterprise providers without crawl or credential 
         await panel.getByLabel("Source name").fill(provider);
         await panel.getByLabel(label).fill(url);
         await button(page, "Add source").click();
-        const row = panel
-            .locator(".agent-actions")
-            .filter({ has: button(page, "Preview " + provider) });
+        const row = panel.getByRole("article", { name: provider, exact: true });
+        await expect(
+            row.getByRole("button", { name: "Preview " + provider }),
+        ).toBeVisible();
         await expect(row).toContainText(url);
         await expect(row.locator("details")).toHaveCount(0);
         await expect(panel.locator("input[type=password]")).toHaveCount(0);
     }
 });
 
-test("KB URL renders untrusted labels as text and shows withdrawn policy", async ({
+test("Website Crawl renders untrusted labels as text and shows withdrawn policy", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
@@ -2078,13 +2086,13 @@ test("KB URL renders untrusted labels as text and shows withdrawn policy", async
     const requests: string[] = [];
     page.on("request", (req) => {
         if (
-            /untrusted-resource|\/tools\/|\/kb-url\/.*\/(preview|import|refresh)/.test(
+            /untrusted-resource|\/tools\/|\/website-crawl\/.*\/(preview|import|refresh)/.test(
                 req.url(),
             )
         )
             requests.push(req.url());
     });
-    await page.route("**/kb-url/sources?*", (r) =>
+    await page.route("**/website-crawl/sources?*", (r) =>
         r.fulfill({
             json: {
                 items: [
@@ -2108,7 +2116,61 @@ test("KB URL renders untrusted labels as text and shows withdrawn policy", async
     expect(requests).toEqual([]);
 });
 
-test("KB URL confirms only the active preview and refreshes", async ({
+test("Website Crawl shows the specific preview error", async ({ page }) => {
+    await login(page, process.env.TEST_ACCESS!);
+    const panel = await openUrlSources(page);
+    await panel.getByLabel("Source name").fill("Nested menu");
+    await panel
+        .getByLabel("Public HTTPS URL")
+        .fill("https://docs.example.org/manual/nested");
+    await button(page, "Add source").click();
+    const message = "HTML nesting exceeds the 32-level limit.";
+    await page.route("**/website-crawl/sources/*/preview", (route) =>
+        route.fulfill({
+            status: 400,
+            json: { error: { code: "invalid_document", message } },
+        }),
+    );
+    await button(page, "Preview Nested menu").click();
+    await expect(panel.getByRole("alert")).toHaveText(message);
+    await expect(button(page, "Import knowledge")).toBeDisabled();
+});
+
+test("Website Crawl explains how to recover an expired preview", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    const panel = await openUrlSources(page);
+    const url = "https://docs.example.org/manual/docs/expired/";
+    await panel.getByLabel("Source name").fill("Expired manual");
+    await panel.getByLabel("Public HTTPS URL").fill(url);
+    await button(page, "Add source").click();
+    await page.route(
+        "**/website-crawl/sources/*/preview",
+        (route) =>
+            route.fulfill({
+                json: {
+                    source: url,
+                    preview_id: "expired",
+                    expires_at: "2000-01-01T00:00:00Z",
+                    action: "create",
+                    excerpt: "Unpublished preview",
+                    chunk_count: 1,
+                },
+            }),
+        { times: 1 },
+    );
+    await button(page, "Preview Expired manual").click();
+    await expect(panel).toContainText("This preview expired");
+    await expect(button(page, "Import knowledge")).toBeDisabled();
+    await button(page, "Preview Expired manual").click();
+    await expect(button(page, "Import knowledge")).toBeEnabled();
+    await expect(
+        panel.getByRole("region", { name: "Saved knowledge base" }),
+    ).toHaveCount(0);
+});
+
+test("Website Crawl confirms only the active preview and refreshes", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
@@ -2119,21 +2181,75 @@ test("KB URL confirms only the active preview and refreshes", async ({
             .getByLabel("Public HTTPS URL")
             .fill("https://docs.example.org/manual/" + key);
         await button(page, "Add source").click();
+        await expect(
+            panel.getByRole("article", { name: key, exact: true }),
+        ).toContainText("Choose Preview to read this page");
         await button(page, "Preview " + key).click();
         await expect(
             panel.getByRole("region", { name: "Import preview" }),
         ).toContainText("/" + key);
     }
-    await expect(panel).toContainText("Juniper managed manual");
+    const managed = panel.getByRole("article", {
+        name: "managed",
+        exact: true,
+    });
+    const pending = panel.getByRole("article", {
+        name: "pending",
+        exact: true,
+    });
+    await expect(managed).toContainText("Juniper managed manual");
+    await expect(managed).toContainText("Check the excerpt");
+    const knowledge = managed.getByRole("region", {
+        name: "Saved knowledge base",
+    });
+    await expect(knowledge).toHaveCount(0);
+    await expect(
+        managed.getByRole("button", { name: "Import knowledge" }),
+    ).toBeEnabled();
+    await expect(pending).toContainText("Not imported");
+    await expect(
+        pending.getByRole("region", { name: "Import preview" }),
+    ).toHaveCount(0);
     await button(page, "Import knowledge").click();
     await expect(panel).toContainText("managed ready · revision 1");
+    await expect(managed).toContainText("Indexed");
+    await expect(knowledge.getByRole("listitem")).toHaveText(
+        "Juniper managed manual",
+    );
+    await expect(knowledge).toContainText("Revision 1");
+    await expect(
+        pending.getByRole("region", { name: "Saved knowledge base" }),
+    ).toHaveCount(0);
+    await button(page, "Knowledge base for managed").click();
+    await expect(knowledge).toHaveCount(0);
+    await button(page, "Knowledge base for managed").click();
+    await expect(knowledge).toContainText("Juniper managed manual");
+    await expect(managed).toContainText("Revision 1");
+    await expect(managed).toContainText("1 chunk");
+    const filter = panel.getByLabel("Filter sources");
+    await filter.fill("/manual/MANAGED");
+    await expect(pending).toHaveCount(0);
+    await expect(managed).toBeVisible();
+    await filter.fill("missing");
+    await expect(panel.getByText("No matching sources.")).toBeVisible();
+    await button(page, "Clear filter").click();
+    await expect(pending).toBeVisible();
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(managed.locator(".kb-commands")).toHaveCSS("display", "grid");
+    await expect(button(page, "Refresh managed")).toBeVisible();
+    expect(
+        await managed.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await page.setViewportSize(size);
+    await expect(managed.locator(".kb-commands")).toHaveCSS("display", "flex");
     await button(page, "Refresh managed").click();
     await expect(panel).toContainText("unchanged");
     await expect(panel).toContainText("Reuses the existing revision");
     await button(page, "Import knowledge").click();
     await expect(panel).toContainText("managed ready · revision 1");
     await button(page, "History managed").click();
-    const revisions = panel.getByRole("region", { name: "Import history" });
+    const revisions = managed.getByRole("region", { name: "Import history" });
     await expect(revisions.getByText(/Revision 1 · published/)).toHaveCount(1);
     await button(page, "Close history").click();
     await button(page, "Schedule refresh for managed").click();
@@ -2175,7 +2291,7 @@ test("KB URL confirms only the active preview and refreshes", async ({
     await expect(ref).toContainText("Juniper managed manual");
 });
 
-test("KB URL resumes progress, cancels and retries from a fresh preview", async ({
+test("Website Crawl resumes progress, cancels and retries from a fresh preview", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
@@ -2203,7 +2319,7 @@ test("KB URL resumes progress, cancels and retries from a fresh preview", async 
     await expect(history).toContainText("succeeded");
 });
 
-test("KB URL website discovery and selection survive worker pause", async ({
+test("Website Crawl discovery and selection survive worker pause", async ({
     page,
 }) => {
     await login(page, process.env.TEST_ACCESS!);
@@ -2218,10 +2334,13 @@ test("KB URL website discovery and selection survive worker pause", async ({
     await expect(
         panel.getByLabel("Maximum pages", { exact: true }),
     ).toHaveValue("1500");
+    await panel.getByLabel("Content directory").fill(root.slice(0, -1));
+    await button(page, "Authorize discovery").click();
+    await expect(panel.getByRole("alert")).toContainText("with a slash");
     await panel.getByLabel("Content directory").fill(root);
     await panel.getByLabel("Exclude URL prefixes").fill(root + "next/");
     let polls = 0;
-    await page.route(/\/kb-url\/jobs\/[a-f0-9-]+$/, async (route) => {
+    await page.route(/\/website-crawl\/jobs\/[a-f0-9-]+$/, async (route) => {
         if (++polls !== 2) return route.continue();
         const response = await route.fetch();
         await route.fulfill({
@@ -2239,8 +2358,10 @@ test("KB URL website discovery and selection survive worker pause", async ({
         panel.getByText("Discovery · ready", { exact: true }),
     ).toBeVisible();
     await expect(panel.getByText("eligible 6")).toBeVisible();
+    await expect(panel).toContainText("Select at least one eligible page");
+    await expect(button(page, "Preview selection")).toBeDisabled();
     await button(page, "Sources").click();
-    const refresh = page.waitForRequest("**/kb-url/sources/*/discover");
+    const refresh = page.waitForRequest("**/website-crawl/sources/*/discover");
     await button(page, "Refresh Website fixture").click();
     expect((await refresh).postDataJSON()).toMatchObject({
         directory: root,
@@ -2262,7 +2383,7 @@ test("KB URL website discovery and selection survive worker pause", async ({
     await button(page, "Select all eligible").click();
     await button(page, "Preview selection").click();
     const keys: string[] = [];
-    await page.route("**/kb-url/jobs/*/confirm", async (route) => {
+    await page.route("**/website-crawl/jobs/*/confirm", async (route) => {
         keys.push(route.request().headers()["idempotency-key"]);
         if (keys.length === 1) {
             await route.fetch();
@@ -2285,6 +2406,12 @@ test("KB URL website discovery and selection survive worker pause", async ({
         panel.getByText("Indexing · ready", { exact: true }),
     ).toBeVisible();
     await expect(panel.getByText("imported 6")).toBeVisible();
+    const knowledge = panel.getByRole("region", {
+        name: "Saved knowledge base",
+    });
+    await expect(knowledge.getByRole("listitem")).toHaveCount(5);
+    await knowledge.getByRole("button", { name: "More saved pages" }).click();
+    await expect(knowledge.getByRole("listitem")).toHaveCount(1);
     await button(page, "Knowledge Pages").click();
     const report = panel.getByRole("region", { name: "Page report" });
     await expect(report).toContainText("6 discovered · 6 saved · 6 searchable");
@@ -2328,7 +2455,136 @@ test("KB URL website discovery and selection survive worker pause", async ({
     await expect(panel.getByText("imported 6")).toHaveCount(0);
 });
 
-test("KB URL delegated approval works without a restart", async ({ page }) => {
+test("Website Crawl setup wizard verifies, assigns and schedules a website", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    const panel = await openUrlSources(page);
+    await button(page, "Start website setup").click();
+    const wizard = panel.getByRole("region", { name: "Website Setup Wizard" });
+    const picker = wizard.getByLabel("Website source");
+    if (await picker.count()) await picker.selectOption("");
+    const url = "https://docs.example.org/manual/docs/wizard/";
+    await expect(button(page, "Save website")).toBeDisabled();
+    await wizard.getByLabel("Source name").fill("Setup example");
+    await wizard.getByLabel("Public HTTPS URL").fill(url);
+    await button(page, "Save website").click();
+    await expect(button(page, "Check discovery indexes")).toBeDisabled();
+    await button(page, "Validate website access").click();
+    await expect(wizard).toContainText("Access verified");
+    await button(page, "Check discovery indexes").click();
+    await expect(wizard).toContainText("No approved URL");
+    await test.info().attach("Wizard discovery options", {
+        body: await wizard.screenshot(),
+        contentType: "image/png",
+    });
+    await wizard.getByLabel("Discovery method").selectOption("links");
+    await button(page, "Configure crawl").click();
+    await wizard.getByLabel("Content directory").fill(url);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+        await wizard.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await button(page, "Authorize discovery").click();
+    await expect(button(page, "Preview selection")).toBeDisabled();
+    await button(page, "Select all eligible").click();
+    await button(page, "Preview selection").click();
+    await expect(wizard).toContainText("Pages to import (1)");
+    await button(page, "Back").click();
+    await expect(button(page, "Confirm selected pages")).toHaveCount(0);
+    await button(page, "Preview selection").click();
+    await button(page, "Confirm selected pages").click();
+    await button(page, "Verify saved knowledge").click();
+    await expect(wizard).toContainText("1 searchable page verified");
+    await expect(
+        wizard.getByRole("region", { name: "Saved knowledge base" }),
+    ).toContainText("Website fixture");
+    await button(page, "Continue to assignments").click();
+    await wizard.getByLabel("Collection name").fill("Setup collection");
+    await button(page, "Create collection").click();
+    await wizard
+        .getByRole("checkbox", { name: /From this crawl.*wizard/ })
+        .check();
+    await wizard.getByLabel(/FLeaT Agent/).check();
+    await button(page, "Save collection").click();
+    await button(page, "Continue to scheduling").click();
+    await button(page, "Enable website schedule").click();
+    await expect(wizard).toContainText("Schedule enabled");
+    await button(page, "Disable website schedule").click();
+    await expect(wizard).toContainText("No schedule selected");
+    await button(page, "Finish setup").click();
+    await expect(wizard).toHaveCount(0);
+    await button(page, "Start website setup").click();
+    await picker.selectOption({ label: "Setup example" });
+    await button(page, "Use this website").click();
+    await expect(button(page, "Validate website access")).toBeVisible();
+    await button(page, "Close wizard").click();
+});
+
+test("Website Crawl setup wizard validates only approved discovery indexes", async ({
+    page,
+}) => {
+    await login(page, process.env.TEST_ACCESS!);
+    const panel = await openUrlSources(page);
+    const base = "https://docs.example.org/manual/";
+    const indexes = [base + "map.xml", base + "llms.txt"];
+    const seen: string[] = [];
+    await page.route("**/website-crawl/sources/*/website", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+            response,
+            json: {
+                ...(await response.json()),
+                indexes,
+                methods: ["auto", "links", "sitemap", "llms"],
+            },
+        });
+    });
+    await page.route("**/website-crawl/sources/*/validate", (route) => {
+        const index = route.request().postDataJSON().index;
+        if (!index) return route.continue();
+        seen.push(index);
+        return index === indexes[0]
+            ? route.fulfill({
+                  status: 400,
+                  json: { error: { message: "Invalid XML" } },
+              })
+            : route.fulfill({
+                  json: {
+                      count: 12,
+                      limited: false,
+                      nested: false,
+                      kind: "llms",
+                  },
+              });
+    });
+    await button(page, "Start website setup").click();
+    const wizard = panel.getByRole("region", { name: "Website Setup Wizard" });
+    const picker = wizard.getByLabel("Website source");
+    if (await picker.count()) await picker.selectOption("");
+    await wizard.getByLabel("Source name").fill("Approved metadata");
+    await wizard.getByLabel("Public HTTPS URL").fill(base + "metadata/");
+    await button(page, "Save website").click();
+    await button(page, "Validate website access").click();
+    await button(page, "Check discovery indexes").click();
+    await expect(wizard).toContainText(indexes[0]);
+    expect(seen).toEqual([]);
+    await button(page, "Validate Sitemap").click();
+    await expect(wizard.getByRole("alert")).toContainText("Invalid XML");
+    await expect(button(page, "Configure crawl")).toBeDisabled();
+    await button(page, "Validate llms.txt").click();
+    await expect(wizard).toContainText("12 link entries");
+    await wizard.getByLabel("Discovery method").selectOption("llms");
+    await button(page, "Configure crawl").click();
+    await expect(wizard.getByLabel("Discovery method")).toHaveValue("llms");
+    expect(seen).toEqual(indexes);
+    await button(page, "Close wizard").click();
+});
+
+test("Website Crawl delegated approval works without a restart", async ({
+    page,
+}) => {
     test.skip(
         !process.env.RUN_KB_POLICY,
         "Requires isolated managed policy fixture",
@@ -2359,7 +2615,7 @@ test("KB URL delegated approval works without a restart", async ({ page }) => {
 });
 
 if (process.env.RUN_KB_SCALE) {
-    test("KB URL scale inventory supports selection and cancellation under load", async ({
+    test("Website Crawl scale inventory supports selection and cancellation under load", async ({
         page,
     }) => {
         await login(page, process.env.TEST_ACCESS!);

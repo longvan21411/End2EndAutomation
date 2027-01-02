@@ -274,7 +274,7 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200, result.text)
             return result.json
 
-        invalid = {**profile, "skills": {**profile["skills"], "kb_url": ["import"]}}
+        invalid = {**profile, "skills": {**profile["skills"], "website_crawl": ["import"]}}
         self.assertEqual(
             self.client.post(path, headers=ALICE, json={**data, "profile": invalid}).status_code,
             400,
@@ -284,7 +284,7 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(
             {k: r["required_skills"] for k, r in roles.items() if r["required_skills"]}, CORE
         )
-        self.assertEqual(roles["kb_url"]["project_skills"], [])
+        self.assertEqual(roles["website_crawl"]["project_skills"], [])
         self.assertEqual(roles["research"]["project_skills"], ["knowledge", "repository"])
         self.assertEqual(
             roles["requirement"]["project_skills"],

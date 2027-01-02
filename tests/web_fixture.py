@@ -12,7 +12,7 @@ from werkzeug.serving import make_server
 
 from app import app
 from services.ai_agent.limits import RateLimit
-from services.ai_agent.run_kb_url import serve
+from services.ai_agent.run_website_crawl import serve
 from tests import cfw_web
 from tests.test_ai_web_profile import CLIENT, SERVER
 from tests.test_cfw_impact import FILES
@@ -106,7 +106,7 @@ def main():
     )
     scale_pages = {}
     if os.getenv("RUN_KB_SCALE"):
-        from tests.test_kb_url_scale import EXPECTED, INDEX, ROOT, corpus, sitemap
+        from tests.test_website_crawl_scale import EXPECTED, INDEX, ROOT, corpus, sitemap
 
         app.config.update(AI_RESEARCH_URL_ROOTS=ROOT, AI_KB_INDEX_URLS=INDEX)
         scale_pages = corpus()

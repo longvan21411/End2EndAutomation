@@ -5,7 +5,7 @@ LOCK TABLE ai_kb_url_jobs, ai_research_url_previews IN SHARE ROW EXCLUSIVE MODE;
 DO $$
 BEGIN
     IF EXISTS (SELECT FROM ai_kb_url_jobs WHERE state IN ('queued','running')) THEN
-        RAISE EXCEPTION 'Drain KB URL jobs before rollback';
+        RAISE EXCEPTION 'Drain Website Crawl jobs before rollback';
     END IF;
 END $$;
 DELETE FROM ai_research_url_previews WHERE purpose='kb_url';

@@ -166,7 +166,7 @@ export function service(
                 if (!token) expired();
                 throw Error("Access denied. Check your individual token.");
             }
-            if (path.startsWith("/kb-url/"))
+            if (path.startsWith("/website-crawl/"))
                 throw Object.assign(
                     new Error(
                         body?.error?.message || "Unable to load URL sources.",

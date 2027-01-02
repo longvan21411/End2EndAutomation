@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Api } from "./api";
-const path = "/kb-url/policy";
+const path = "/website-crawl/policy";
 type Rule = {
     id: string;
     kind: string;

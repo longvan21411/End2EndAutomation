@@ -1,6 +1,6 @@
-# KB URL Agent implementation plan
+# Website Crawl Agent implementation plan
 
-System Agent role `kb_url`, phases 01–23. Use [commands](MASTER_PROMPT.md) and [status](IMPLEMENTATION_STATUS.md). No phase is implied by another agent's numbering or completion.
+System Agent role `website_crawl`, phases 01–23. Use [commands](MASTER_PROMPT.md) and [status](IMPLEMENTATION_STATUS.md). No phase is implied by another agent's numbering or completion.
 
 ## Design references
 

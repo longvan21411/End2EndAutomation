@@ -278,7 +278,13 @@ export function ResearchCollections({
     api,
     onSaved,
     focusUrl,
+    setupPages,
+    onAssigned,
+    onSaving,
 }: {
+    onSaving?: (value: boolean) => void;
+    setupPages?: Map<string, number>;
+    onAssigned?: (assigned: boolean) => void;
     api: Api;
     onSaved: () => Promise<void>;
     focusUrl?: string;
@@ -509,6 +515,7 @@ export function ResearchCollections({
             description: fields.get("description"),
         };
         setBusy(true);
+        onSaving?.(true);
         fail("");
         notify("");
         try {
@@ -540,6 +547,18 @@ export function ResearchCollections({
             ]);
             select(row.collection_id);
             notify("Saved " + row.name);
+            if (setupPages && current)
+                onAssigned?.(
+                    !row.archived &&
+                        Object.keys(row.assignments).length > 0 &&
+                        row.members.some((m) =>
+                            documents.some(
+                                (d) =>
+                                    d.document_id === m.document_id &&
+                                    setupPages.get(d.source) === m.revision,
+                            ),
+                        ),
+                );
             await onSaved().catch(() =>
                 fail("Saved, but the agent list could not refresh."),
             );
@@ -547,6 +566,7 @@ export function ResearchCollections({
             fail(e instanceof Error ? e.message : "Could not save collection.");
         } finally {
             setBusy(false);
+            onSaving?.(false);
         }
     }
     return (
@@ -963,6 +983,10 @@ export function ResearchCollections({
                                                 m.revision === d.revision,
                                         )}
                                     />{" "}
+                                    {setupPages?.get(d.source) ===
+                                        d.revision && (
+                                        <strong>From this crawl · </strong>
+                                    )}
                                     {d === focused ? (
                                         <strong>{d.source}</strong>
                                     ) : (

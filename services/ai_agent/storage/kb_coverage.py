@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 import psycopg
 from pydantic import BaseModel, Field
 
-from . import chat, documents, kb_policy, kb_sync, kb_url, kb_website
+from . import chat, documents, kb_policy, kb_sync, kb_website, website_crawl
 from . import research_urls as urls
 
 
@@ -20,7 +20,7 @@ class Schedule(BaseModel, extra="forbid"):
 
 def configure(db, owner, sid, payload, config):
     with db.transaction():
-        source = kb_url.get(db, owner, sid, lock=True)
+        source = website_crawl.get(db, owner, sid, lock=True)
         row = db.execute(
             "SELECT * FROM ai_kb_website_sync WHERE source_id=%s FOR UPDATE", (sid,)
         ).fetchone()
@@ -101,7 +101,7 @@ def dispatch(db, config, users):
                 ] not in kb_sync.intervals(config):
                     raise urls.Denied
                 run = kb_website.load(db, owner, schedule["template"], config)
-                scope = kb_url.scope(owner, kb_url.get(db, owner, sid))
+                scope = website_crawl.scope(owner, website_crawl.get(db, owner, sid))
                 settings = run["website"].copy()
                 settings.pop("policy")
                 jid = kb_website.discover(
@@ -112,7 +112,7 @@ def dispatch(db, config, users):
                     baseline_id=%s WHERE job_id=%s""",
                     (schedule["generation"], schedule["next_due"], schedule["last_complete"], jid),
                 )
-        except (chat.Conflict, urls.Denied, kb_url.Missing):
+        except (chat.Conflict, urls.Denied, website_crawl.Missing):
             db.execute("UPDATE ai_kb_website_sync SET next_due=NULL WHERE source_id=%s", (sid,))
             return False
         except psycopg.errors.UniqueViolation:
@@ -156,7 +156,7 @@ def completed(db, action):
 
 
 def report(db, owner, sid, options, config):
-    scope = kb_url.scope(owner, kb_url.get(db, owner, sid))
+    scope = website_crawl.scope(owner, website_crawl.get(db, owner, sid))
     kb_website.capabilities(scope, config)
     schedule = db.execute(
         """SELECT generation,interval_minutes,add_pages,replace_pages,
@@ -221,7 +221,7 @@ def report(db, owner, sid, options, config):
 def knowledge_pages(db, owner, jid, config, options, after, limit):
     run = kb_website.load(db, owner, jid, config)
     if run["inventory_id"]:
-        raise kb_url.Missing
+        raise website_crawl.Missing
     rows = db.execute(
         """SELECT i.position,i.url,i.title,i.outcome,i.observation,i.attempts,
         p.checked_at,d.revision,d.chunk_count,d.document_id,
@@ -276,7 +276,7 @@ def absent(db, sid, jid):
 def retire(db, owner, sid, payload, key, config):
     with db.transaction():
         j = kb_website.load(db, owner, payload.inventory_id, config)
-        s = kb_url.scope(owner, kb_url.get(db, owner, sid, lock=True))
+        s = website_crawl.scope(owner, website_crawl.get(db, owner, sid, lock=True))
         candidate = next(
             (
                 p

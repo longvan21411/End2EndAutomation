@@ -3,7 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..rag import ingest
-from . import chat, confluence, documents, kb_url, research_urls, sharepoint
+from . import chat, confluence, documents, research_urls, sharepoint, website_crawl
 
 
 class Schedule(BaseModel):
@@ -26,7 +26,7 @@ def intervals(config):
 
 
 def status(db, owner, sid, config):
-    kb_url.get(db, owner, sid)
+    website_crawl.get(db, owner, sid)
     row = db.execute(
         """SELECT revision,sync_interval AS interval_minutes,
         sync_interval IS NOT NULL AS enabled,auto_update
@@ -55,7 +55,7 @@ def status(db, owner, sid, config):
 def configure(db, owner, sid, payload, config):
     chat.lock(db, f"documents:{owner}")
     with db.transaction():
-        source = kb_url.get(db, owner, sid, lock=True)
+        source = website_crawl.get(db, owner, sid, lock=True)
         if source["revision"] != payload.expected_revision or source["active_job"]:
             raise chat.Conflict
         if payload.enabled:
@@ -67,7 +67,9 @@ def configure(db, owner, sid, payload, config):
                 raise chat.Conflict
             if payload.interval_minutes not in intervals(config):
                 raise ValueError
-            kb_url.Acquisition(kb_url.scope(owner, source), config).authorize_source(db)
+            website_crawl.Acquisition(website_crawl.scope(owner, source), config).authorize_source(
+                db
+            )
         db.execute(
             """UPDATE ai_kb_url_sources SET sync_interval=%s,auto_update=%s,
             revision=revision+1,updated_at=now() WHERE id=%s""",
@@ -119,12 +121,12 @@ def due(db, did):
     ).fetchone()
 
 
-class Replacement(kb_url.Acquisition):
+class Replacement(website_crawl.Acquisition):
     def guard(self, db, lock=False):
         j = self.job
         try:
-            source = kb_url.get(db, self.scope.owner, self.scope.source, lock=lock)
-        except kb_url.Missing as exc:
+            source = website_crawl.get(db, self.scope.owner, self.scope.source, lock=lock)
+        except website_crawl.Missing as exc:
             raise chat.Conflict from exc
         if source["active_job"] or source["revision"] != j["settings_version"]:
             raise chat.Conflict
@@ -146,7 +148,7 @@ class Replacement(kb_url.Acquisition):
         self.check(db, doc["document_id"], lock=True)
         if doc["document_id"] != j["document_id"] or doc["source"] != j["source"]:
             raise chat.Conflict
-        if kb_url.get(db, self.scope.owner, self.scope.source)["active_job"]:
+        if website_crawl.get(db, self.scope.owner, self.scope.source)["active_job"]:
             raise chat.Conflict
         self.bind(db, doc, j["source"], j["crawl_directory"])
         finish(db, j, "updated")
@@ -185,8 +187,8 @@ def check(db, config, options, users, did):
         return "skipped"
     owner, sid, url = j["owner_id"], j["managed_source"], j["source"]
     try:
-        action = Replacement(kb_url.scope(owner, kb_url.get(db, owner, sid)), config)
-    except kb_url.Missing:
+        action = Replacement(website_crawl.scope(owner, website_crawl.get(db, owner, sid)), config)
+    except website_crawl.Missing:
         return "skipped"
     action.job = j
     action.guard(db)
@@ -224,7 +226,7 @@ def check(db, config, options, users, did):
                 db, options, owner, url, data, expected_revision=j["revision"], managed=action
             )
             return "updated"
-        except kb_url.Duplicate:
+        except website_crawl.Duplicate:
             outcome = "duplicate"
         except research_urls.Denied:
             outcome = "withdrawn"

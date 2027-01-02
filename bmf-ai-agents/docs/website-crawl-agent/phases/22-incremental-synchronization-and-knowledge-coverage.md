@@ -16,7 +16,7 @@ Use the existing external scheduler and durable worker. A due source creates a b
 
 ## Relevant files
 
-Inspect `services/ai_agent/sync_research.py`, `services/ai_agent/storage/{research_sync,kb_sync,kb_jobs,kb_crawl,documents,research}.py`, migration 068 and its enrollment trigger, `services/ai_agent/reconcile_documents.py`, `web/src/{url-sources,research-collections}.tsx`, `tests/test_kb_url.py` and `tests/test_research_recovery.py`.
+Inspect `services/ai_agent/sync_research.py`, `services/ai_agent/storage/{research_sync,kb_sync,kb_jobs,kb_crawl,documents,research}.py`, migration 068 and its enrollment trigger, `services/ai_agent/reconcile_documents.py`, `web/src/{url-sources,research-collections}.tsx`, `tests/test_website_crawl.py` and `tests/test_research_recovery.py`.
 
 ## Backend
 
@@ -40,7 +40,7 @@ Recheck Phase 21 decisions at dispatch, fetch, commit and disclosure. Hide inacc
 
 ## Automated tests
 
-Use mocked time and disposable stores. Run the focused KB URL, Research collections and recovery suites plus the Phase 20 browser selection. Compare two complete synthetic Backstage inventories and one partial run. Cover publisher outage, scope change, duplicate delivery, manual overlap, permission loss during indexing, retired pins and restart. Verify an unrelated documentation host and legacy schedules.
+Use mocked time and disposable stores. Run the focused Website Crawl, Research collections and recovery suites plus the Phase 20 browser selection. Compare two complete synthetic Backstage inventories and one partial run. Cover publisher outage, scope change, duplicate delivery, manual overlap, permission loss during indexing, retired pins and restart. Verify an unrelated documentation host and legacy schedules.
 
 ## Manual verification
 

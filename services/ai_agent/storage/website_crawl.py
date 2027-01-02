@@ -132,6 +132,59 @@ def listing(db, owner, cursor, limit):
     ).fetchall()
 
 
+def knowledge_points(chunks):
+    """Extract bounded, distinct headings and lines from saved text only."""
+    headings, lines = [], []
+    for chunk in chunks:
+        headings.extend(chunk["headings"] or [])
+        lines.extend(chunk["excerpt"].splitlines())
+    points = []
+    seen = set()
+    for candidate in headings + lines:
+        text = " ".join(candidate.split()).strip("\u200b")
+        text = text.removeprefix("- ").removeprefix("• ")
+        if text.startswith("#") and " " in text and not text.split(" ", 1)[0].strip("#"):
+            text = text.split(" ", 1)[1]
+        if not text or text.casefold() in {"skip to main content", "skip to content"}:
+            continue
+        if len(text) > 200:
+            text = text[:199].rsplit(" ", 1)[0] + "…"
+        if text.casefold() not in seen:
+            points.append(text)
+            seen.add(text.casefold())
+        if len(points) == 5:
+            break
+    return points
+
+
+def knowledge(db, owner, sid, cursor, limit):
+    """Show the newest accessible revisions, including children of a website crawl."""
+    rows = db.execute(
+        """WITH saved AS (
+            SELECT p.page_id,p.url,d.document_id,d.revision,d.chunk_count,d.updated_at
+            FROM ai_kb_url_pages p JOIN ai_documents d ON d.document_id=p.document_id
+              AND d.owner_id=p.owner_id AND d.kb_source_id=p.source_id
+              AND d.revision=p.document_revision
+            WHERE p.owner_id=%s AND p.source_id=%s AND d.status='ready'
+              AND ai_kb_visible(d.document_id)
+              AND (%s::uuid IS NULL OR (d.updated_at,p.page_id) < (
+                  SELECT prev.updated_at,prior.page_id FROM ai_kb_url_pages prior
+                  JOIN ai_documents prev ON prev.document_id=prior.document_id
+                  WHERE prior.owner_id=%s AND prior.source_id=%s AND prior.page_id=%s))
+            ORDER BY d.updated_at DESC,p.page_id DESC LIMIT %s
+        )
+        SELECT page_id,url,revision,chunk_count,updated_at,
+          ARRAY(SELECT jsonb_build_object('excerpt', c.excerpt, 'headings', c.locator->'headings')
+                FROM ai_chunks c WHERE c.document_id=saved.document_id
+                AND c.revision=saved.revision ORDER BY c.ordinal LIMIT 12) AS chunks
+        FROM saved ORDER BY updated_at DESC,page_id DESC""",
+        (owner, sid, cursor, owner, sid, cursor, limit + 1),
+    ).fetchall()
+    for row in rows:
+        row["points"] = knowledge_points(row.pop("chunks"))
+    return rows
+
+
 def get(db, owner, sid, *, lock=False):
     row = db.execute(
         f"""SELECT {READ_FIELDS} FROM ai_kb_url_sources

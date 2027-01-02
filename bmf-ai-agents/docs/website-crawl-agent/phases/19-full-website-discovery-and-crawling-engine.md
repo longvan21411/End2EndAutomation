@@ -16,14 +16,14 @@ Follow the [documentation scenario](../IMPLEMENTATION_PLAN.md#documentation-scen
 
 ## Relevant files
 
-Under `services/ai_agent/` inspect `routes.py`, `config.py`, `storage/{kb_url,kb_crawl,kb_jobs,research_urls}.py`, `rag/{url_fetch,requirement_parser,ingest}.py`, `run_kb_url.py` and `kb_worker_health.py`. Update [API](../API_DESIGN.md) and [data model](../DATA_MODEL.md) contracts with implemented behavior. Cover `tests/test_kb_url.py` and `tests/test_research_recovery.py`.
+Under `services/ai_agent/` inspect `routes.py`, `config.py`, `storage/{website_crawl,kb_crawl,kb_jobs,research_urls}.py`, `rag/{url_fetch,requirement_parser,ingest}.py`, `run_website_crawl.py` and `kb_worker_health.py`. Update [API](../API_DESIGN.md) and [data model](../DATA_MODEL.md) contracts with implemented behavior. Cover `tests/test_website_crawl.py` and `tests/test_research_recovery.py`.
 
 ## Backend
 
 1. Keep legacy limits of ten reads, depth two and 120 seconds on the existing path. Introduce an opt-in website mode with validated server ceilings for unique pages, depth, index recursion, links, attempts, bytes, wall time, host rate and concurrent work. Reject excessive requests before fetching.
 2. Require explicit discovery authorization. Automatic mode tries approved llms.txt Markdown links, approved sitemap indexes and then bounded breadth-first HTML links. Support explicit method selection. Skip unconfigured methods, expose incomplete inventories and stop on policy denial. Track provenance. Parse XML without external entities or network access. Keep parsing and response sizes bounded.
 3. Resolve links against the referring URL. Apply strict public URL validation, the approved directory, include rules and then exclusions. Deduplicate by validated URL, handle cycles and record skipped reasons. Keep distinct origins separate. Respect publisher restrictions. Never treat index or navigation text as approval.
-4. Expose owner-scoped discovery, paginated inventory, preview, confirmation, job status and control operations under the existing KB URL API. Discovery writes no documents. Bind confirmation to owner, source version, policy, inventory version, selected IDs, limits and expiry. Reject substitutions and stale tokens. Preserve idempotent receipts and require a fresh preview for expired work.
+4. Expose owner-scoped discovery, paginated inventory, preview, confirmation, job status and control operations under the existing Website Crawl API. Discovery writes no documents. Bind confirmation to owner, source version, policy, inventory version, selected IDs, limits and expiry. Reject substitutions and stale tokens. Preserve idempotent receipts and require a fresh preview for expired work.
 5. Split long runs into bounded claims within worker lease limits. Checkpoint each page, enforce cumulative budgets across resumes, account for retries and release claims fairly. Pause stops new reads, resume rechecks authorization, cancel fences late results. Retain completed pages. Retry failed pages only under valid approval. Reuse existing extraction, hashes, origin checks, indexing and publication. Preserve headings, code, tables and citations in supported formats.
 
 ## Frontend
@@ -40,7 +40,7 @@ Until Phase 21, require operator configuration for exact index exceptions outsid
 
 ## Automated tests
 
-Run `bash scripts/check-ai-rag.sh tests.test_kb_url` and `bash scripts/check-ai-rag.sh research-recovery`. Add deterministic Backstage-shaped and second-host fixtures with more than ten pages, sibling directories, deep links, malformed indexes, repeated URLs, blocked paths, interrupted batches and stale leases. Assert exact transport calls, zero denied reads, correct citations and one publication per selected revision.
+Run `bash scripts/check-ai-rag.sh tests.test_website_crawl` and `bash scripts/check-ai-rag.sh research-recovery`. Add deterministic Backstage-shaped and second-host fixtures with more than ten pages, sibling directories, deep links, malformed indexes, repeated URLs, blocked paths, interrupted batches and stale leases. Assert exact transport calls, zero denied reads, correct citations and one publication per selected revision.
 
 ## Manual verification
 

@@ -45,7 +45,7 @@ Migration 061 stores one strict public URL spelling in url for single mode. Only
 
 Migration 062 records a preview purpose and source revision, plus a managed source ID on documents. Application requests set approved directories on their own SQL connection. The visibility predicate denies managed rows without a current root, linked ready page and matching revision. Legacy document writes cannot adopt a managed ID. An archive retains document storage but withdraws the page. The same URL cannot replace a retained document via another source.
 
-The isolated parser records html-2, block number, heading path and preformatted state in HTML chunk locators. Keep the embedding version independent. The preview checksum includes the parser version. To migrate old extraction, use Refresh and confirm the reindex decision. No automatic rewrite or change to collection pins occurs. Only static HTML text is supported. Navigation, hidden regions and scripts are dropped without executing markup. Complex layouts and JavaScript-generated content may require a separately supplied document.
+The isolated parser records html-3, block number, heading path and preformatted state in HTML chunk locators. Keep the embedding version independent. The preview checksum includes the parser version. To migrate old extraction, use Refresh and confirm the reindex decision. No automatic rewrite or change to collection pins occurs. Only static HTML text is supported. Navigation, hidden regions and scripts are dropped without executing markup. Complex layouts and JavaScript-generated content may require a separately supplied document.
 
 ## Website inventories (069)
 
